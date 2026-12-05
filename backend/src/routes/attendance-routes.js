@@ -297,4 +297,86 @@ router.get("/me/monthly", adminauthenticate, checkRole(HR_ALL), async (req, res)
   AttendanceController.getMonthly(req, res);
 });
 
+// POST /hr/attendance/backfill-absent — superadmin only
+// Marks absent for all employees/admins for all past working days (Mon-Sat) where no record exists
+router.post("/backfill-absent", adminauthenticate, checkRole(["superadmin"]), async (req, res) => {
+  try {
+    const Attendance = (await import('../models/Attendance.js')).default;
+    const Employee   = (await import('../models/Employee.js')).default;
+    const Admin      = (await import('../models/Admin.js')).default;
+
+    const { startDate, endDate } = req.body;
+
+    const istOffset = 5.5 * 60 * 60 * 1000;
+    const start = startDate ? new Date(startDate) : new Date('2026-10-01T00:00:00+05:30');
+    const end   = endDate   ? new Date(endDate)   : new Date();
+
+    // Get all active employees + admins (excluding superadmin)
+    const [employees, admins] = await Promise.all([
+      Employee.find({ isActive: { $ne: false } }),
+      Admin.find({ role: { $ne: 'superadmin' } })
+    ]);
+
+    const allPeople = [
+      ...employees.map(e => ({ id: e._id.toString(), name: e.name, joinDate: e.joiningDate || e.createdAt })),
+      ...admins.map(a => ({ id: a._id.toString(), name: a.name, joinDate: a.createdAt }))
+    ];
+
+    // Generate all working days (Mon-Sat) in range
+    const workingDays = [];
+    const cur = new Date(start);
+    while (cur < end) {
+      const istDay = new Date(cur.getTime() + istOffset);
+      if (istDay.getUTCDay() !== 0) workingDays.push(new Date(cur)); // skip Sundays
+      cur.setDate(cur.getDate() + 1);
+    }
+
+    // Get all existing attendance records in range
+    const existingRecords = await Attendance.find({ date: { $gte: start, $lte: end } });
+    const marked = new Set();
+    for (const r of existingRecords) {
+      const personId = (r.adminId || r.employeeId || r.userId || '').toString();
+      const dateStr = new Date(r.date).toISOString().split('T')[0];
+      marked.add(`${personId}_${dateStr}`);
+    }
+
+    const toInsert = [];
+    for (const person of allPeople) {
+      const joinDate = person.joinDate ? new Date(person.joinDate) : start;
+      for (const day of workingDays) {
+        if (day < joinDate) continue;
+        const dateStr = new Date(day.getTime() + istOffset).toISOString().split('T')[0];
+        const key = `${person.id}_${dateStr}`;
+        if (!marked.has(key)) {
+          toInsert.push({
+            adminId: person.id,
+            adminName: person.name,
+            date: day,
+            status: 'absent',
+            sessions: [],
+            hoursWorked: 0,
+            totalHours: 0,
+            note: 'Auto-backfilled absent — no clock-in recorded'
+          });
+        }
+      }
+    }
+
+    if (toInsert.length > 0) {
+      await Attendance.insertMany(toInsert, { ordered: false });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: `Backfill complete. ${toInsert.length} absent records inserted.`,
+      inserted: toInsert.length,
+      employees: allPeople.length,
+      workingDays: workingDays.length
+    });
+  } catch (e) {
+    console.error('Backfill error:', e.message);
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
 export default router;
