@@ -1,5 +1,73 @@
 import { processMidnightAutoLeave } from "../controller/dailyWorkLog-controller.js";
 
+// ── Auto mark absent for employees who never clocked in ───────
+const autoMarkAbsentEmployees = async () => {
+  try {
+    const Attendance = (await import('../models/Attendance.js')).default;
+    const Employee = (await import('../models/Employee.js')).default;
+    const Admin = (await import('../models/Admin.js')).default;
+
+    const istOffset = 5.5 * 60 * 60 * 1000;
+    const now = new Date();
+
+    // Yesterday's date in IST
+    const istNow = new Date(now.getTime() + istOffset);
+    istNow.setUTCHours(0, 0, 0, 0);
+    const yesterdayIST = new Date(istNow.getTime() - 24 * 60 * 60 * 1000);
+    const yesterdayStart = new Date(yesterdayIST.getTime() - istOffset);
+    const yesterdayEnd = new Date(yesterdayStart.getTime() + 24 * 60 * 60 * 1000);
+
+    // Skip Sundays
+    const dayOfWeek = yesterdayIST.getUTCDay(); // 0 = Sunday
+    if (dayOfWeek === 0) {
+      console.log("⏭️  Auto-absent skipped — yesterday was Sunday");
+      return 0;
+    }
+
+    // Get all active employees + admins
+    const [employees, admins] = await Promise.all([
+      Employee.find({ isActive: { $ne: false } }),
+      Admin.find({ role: { $ne: 'superadmin' } })
+    ]);
+
+    const allPeople = [
+      ...employees.map(e => ({ id: e._id.toString(), name: e.name, type: 'employee' })),
+      ...admins.map(a => ({ id: a._id.toString(), name: a.name, type: 'admin' }))
+    ];
+
+    // Find who already has an attendance record for yesterday
+    const existingRecords = await Attendance.find({
+      date: { $gte: yesterdayStart, $lt: yesterdayEnd }
+    });
+    const markedIds = new Set(existingRecords.map(r => (r.adminId || r.employeeId || r.userId || '').toString()));
+
+    let absentCount = 0;
+
+    for (const person of allPeople) {
+      if (markedIds.has(person.id)) continue; // already has a record
+
+      // Create absent record
+      await Attendance.create({
+        adminId: person.id,
+        adminName: person.name,
+        date: yesterdayStart,
+        status: 'absent',
+        sessions: [],
+        hoursWorked: 0,
+        totalHours: 0,
+        note: 'Auto-marked absent — no clock-in recorded by midnight IST'
+      });
+      absentCount++;
+    }
+
+    console.log(`✅ Auto-absent: ${absentCount} employees marked absent for ${yesterdayIST.toDateString()}`);
+    return absentCount;
+  } catch (e) {
+    console.error("❌ Auto-absent error:", e.message);
+    return 0;
+  }
+};
+
 // ── Auto clock-out open sessions at midnight IST ─────────────
 const autoClockoutOpenSessions = async () => {
   try {
@@ -91,6 +159,8 @@ export const startCronJobs = () => {
         console.log("🌙 Midnight IST — running midnight cron...");
         const closedCount = await autoClockoutOpenSessions();
         console.log(`⏰ Auto clock-out: ${closedCount} sessions closed`);
+        const absentCount = await autoMarkAbsentEmployees();
+        console.log(`🔴 Auto-absent: ${absentCount} employees marked absent`);
         const result = await processMidnightAutoLeave();
         console.log(`✅ Auto-leave cron done: ${result.autoLeaveCount} employees marked for ${result.date}`);
       }
