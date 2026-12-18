@@ -47,6 +47,12 @@ import { RESEARCH_BASE_URL, FOUNDATION_BASE_URL } from './utils/constants.js'
 import PrivacyPolicy from './pages/Policy/PrivacyPolicy.jsx';
 import RefundPolicy from './pages/Policy/Refund.jsx';
 import TermsOfUse from './pages/Policy/TermsofUse.jsx';
+import ChildrensPrivacyPolicy from './pages/Policy/Children.jsx';
+import AntiHarassmentPolicy from './pages/Policy/AntiHarassment.jsx';
+import ShippingPolicy from './pages/Policy/ShippingPolicy.jsx';
+import CookiePolicy from './pages/Policy/CookiePolicy.jsx';
+import CancellationPolicy from './pages/Policy/CancellationPolicy.jsx';
+import GrievancePolicy from './pages/Policy/GrievancePolicy.jsx';
 import ComicChap from './components/Comics/ComicChap.jsx'
 import ChildrensPrivacyPolicy from './pages/Policy/Children.jsx';
 import AntiHarassmentPolicy from './pages/Policy/AntiHarassment.jsx';
@@ -155,6 +161,10 @@ function App() {
               <Route path="/terms-of-use" element={<TermsOfUse />} />
               <Route path="/children-privacy-policy" element={<ChildrensPrivacyPolicy />} />
               <Route path="/anti-harassment" element={<AntiHarassmentPolicy />} />
+              <Route path="/shipping-policy" element={<ShippingPolicy />} />
+              <Route path="/cookie-policy" element={<CookiePolicy />} />
+              <Route path="/cancellation-policy" element={<CancellationPolicy />} />
+              <Route path="/grievance" element={<GrievancePolicy />} />
               <Route path="/ErrorReport" element={<ErrorPage />} />
               <Route path="/animation" element={<AnimationPage />} />
               <Route path="/shop" element={<ShopCatalog />} />
