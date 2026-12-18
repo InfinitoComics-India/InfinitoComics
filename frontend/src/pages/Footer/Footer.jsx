@@ -178,22 +178,16 @@ const Footer = () => {
       </div>
 
       {/* Desktop View */}
-      <div className="hidden md:flex border-t border-gray-600 mt-10 pt-6 text-[12px] text-gray-400 justify-center items-center gap-x-14 whitespace-nowrap text-center">
-        <Link to="/refund-policy" className="hover:underline">
-          Refund Policy
-        </Link>
-        <Link to="/privacy-policy" className="hover:underline">
-          Privacy Policy
-        </Link>
-        <Link to="/terms-of-use" className="hover:underline">
-          Terms Of Use
-        </Link>
-        <Link to="/children-privacy-policy" className="hover:underline">
-          Children Privacy Policy
-        </Link>
-        <Link to="/anti-harassment" className="hover:underline">
-          Anti Harassment Policy
-        </Link>
+      <div className="hidden md:flex flex-wrap border-t border-gray-600 mt-10 pt-6 text-[12px] text-gray-400 justify-center items-center gap-x-8 gap-y-2 text-center">
+        <Link to="/refund-policy" className="hover:underline">Refund Policy</Link>
+        <Link to="/privacy-policy" className="hover:underline">Privacy Policy</Link>
+        <Link to="/terms-of-use" className="hover:underline">Terms Of Use</Link>
+        <Link to="/children-privacy-policy" className="hover:underline">Children Privacy Policy</Link>
+        <Link to="/anti-harassment" className="hover:underline">Anti Harassment Policy</Link>
+        <Link to="/shipping-policy" className="hover:underline">Shipping Policy</Link>
+        <Link to="/cookie-policy" className="hover:underline">Cookie Policy</Link>
+        <Link to="/cancellation-policy" className="hover:underline">Cancellation Policy</Link>
+        <Link to="/grievance" className="hover:underline">Grievance Redressal</Link>
         <span>© 2025–26 By Infinito Comics</span>
       </div>
 
@@ -216,6 +210,18 @@ const Footer = () => {
           </Link>
           <Link to="/anti-harassment" className="hover:underline">
             Anti Harassment Policy
+          </Link>
+          <Link to="/shipping-policy" className="hover:underline">
+            Shipping Policy
+          </Link>
+          <Link to="/cookie-policy" className="hover:underline">
+            Cookie Policy
+          </Link>
+          <Link to="/cancellation-policy" className="hover:underline">
+            Cancellation Policy
+          </Link>
+          <Link to="/grievance" className="hover:underline">
+            Grievance Redressal
           </Link>
         </div>
         <div className="pt-1">© 2025–26 By Infinito Comics</div>
