@@ -1,8 +1,9 @@
 import React, { useRef, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
-import { ChevronLeft, ChevronRight, Check, ArrowRight, Heart, ShoppingCart } from "lucide-react";
+import { ChevronLeft, ChevronRight, Check, ArrowRight, Heart, ShoppingCart, Gift, Package, Sparkles } from "lucide-react";
 import { toast } from "react-toastify";
+import { BACKEND_URL } from "../../utils/constants";
 import {
   fetchCategories,
   fetchFeaturedProducts,
@@ -41,114 +42,29 @@ const ShopMain = () => {
   const [products, setProducts] = useState([]);
   const [catsLoaded, setCatsLoaded] = useState(false);
   const [productsLoaded, setProductsLoaded] = useState(false);
+  const [catalogError, setCatalogError] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [promoIndex, setPromoIndex] = useState(0);
-  const [promoBannersList, setPromoBannersList] = useState(() => {
-    try {
-      const raw = localStorage.getItem("infinito_shop_banners");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.promoBanners) && parsed.promoBanners.length > 0) {
-          const enabled = parsed.promoBanners.filter((b) => b && b.isActive !== false);
-          if (enabled.length > 0) return enabled;
-        } else if (parsed.promoBanner && parsed.promoBanner.isActive !== false) {
-          return [parsed.promoBanner];
-        }
-      }
-    } catch { }
-    return [
-      {
-        id: "promo-1",
-        headline: "35% off",
-        subtitle: "on The Crimson Bloodline",
-        badgeText: "LIMITED EDITION DROP",
-        discountCode: "CRIMSON35",
-        buttonText: "Buy Now",
-        buttonLink: "/catalog",
-        bgImageUrl: promoBanner,
-        bgColor: "#800000",
-        isActive: true,
-      },
-      {
-        id: "promo-2",
-        headline: "FLAT 25% OFF",
-        subtitle: "on ALL COMIC BOOKS & PRINTS",
-        badgeText: "GRAPHIC NOVEL SPECIAL",
-        discountCode: "INFINITOVIP",
-        buttonText: "Explore Now",
-        buttonLink: "/catalog",
-        bgImageUrl: "/products/crimson_tshirt.jpg",
-        bgColor: "#111827",
-        isActive: true,
-      },
-    ];
-  });
-
-  const [ultimateKit, setUltimateKit] = useState(() => {
-    try {
-      const raw = localStorage.getItem("infinito_shop_banners");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.ultimateKit) {
-          const norm = normalizeKitData(parsed.ultimateKit);
-          if (norm) return norm;
-        }
-      }
-    } catch {}
-    return {
-      sectionTitle: "ULTIMATE KIT",
-      badgeText: "INFINITO",
-      cardTitle: "ULTIMATE KIT",
-      title: "ULTIMATE KIT",
-      originalPrice: "2199",
-      salePrice: "1999",
-      cleanOriginalPrice: "2199",
-      cleanSalePrice: "1999",
-      buttonText: "Get Now",
-      image: "",
-      imageUrl: "",
-      features: [
-        "Comic of your choice",
-        "Surprise Superhero Toy",
-        "Digital Wall Paintings",
-        "Superhero Stickers",
-        "Infinito T-shirt",
-      ],
-      isActive: true,
-    };
-  });
-
-  const [characters, setCharacters] = useState([
-    { id: '1', name: 'Dead Shot' },
-    { id: '2', name: 'Mystery Man' },
-    { id: '3', name: 'The Wild Shot' },
-    { id: '4', name: 'White women' },
-  ]);
-  const [selectedCharacter, setSelectedCharacter] = useState('Dead Shot');
+  const [promoBannersList, setPromoBannersList] = useState([]);
+  const [ultimateKit, setUltimateKit] = useState(null);
+  const [characters, setCharacters] = useState([]);
+  const [selectedCharacter, setSelectedCharacter] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      setCatsLoaded(false);
+      setProductsLoaded(false);
+      setCatalogError(false);
       try {
-        const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-        const bases = isLocal
-          ? ['http://localhost:5000', 'https://infinitocomics-68cr.onrender.com']
-          : ['https://infinitocomics-68cr.onrender.com', 'http://localhost:5000'];
-
-        for (const base of bases) {
-          try {
-            const charRes = await fetch(`${base}/character/list`).then(r => r.ok ? r.json() : null);
-            if (!cancelled && charRes?.success && Array.isArray(charRes.data) && charRes.data.length > 0) {
-              const list = charRes.data.map(c => ({
-                id: c.characterId || c._id || c.id,
-                name: c.characterName || c.knownAs || c.originalName || 'Hero',
-              }));
-              setCharacters(list);
-              if (list[0]?.name) setSelectedCharacter(list[0].name);
-              break;
-            }
-          } catch {}
+        const response = await fetch(`${BACKEND_URL}/character/list`);
+        const charRes = response.ok ? await response.json() : null;
+        if (!cancelled && charRes?.success && Array.isArray(charRes.data)) {
+          const list = charRes.data.map(c => ({ id: c.characterId || c._id || c.id, name: c.characterName || c.knownAs || c.originalName })).filter(c => c.name);
+          setCharacters(list);
+          setSelectedCharacter(list[0]?.name || '');
         }
-      } catch {}
+      } catch { }
     })();
 
     (async () => {
@@ -167,6 +83,7 @@ const ShopMain = () => {
         setProducts(trending);
       } catch (err) {
         console.error("Error loading shop data:", err);
+        if (!cancelled) setCatalogError(true);
       } finally {
         if (!cancelled) {
           setCatsLoaded(true);
@@ -177,7 +94,7 @@ const ShopMain = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [catalogAttempt]);
 
   // Auto rotate promo banners automatically every 4.5 seconds
   useEffect(() => {
@@ -188,130 +105,24 @@ const ShopMain = () => {
     return () => clearInterval(timer);
   }, [promoBannersList.length]);
 
-  // Sync banners across tabs & Admin BroadcastChannel
   useEffect(() => {
+    let active = true;
     const reloadBanners = async () => {
       try {
-        const raw = localStorage.getItem("infinito_shop_banners");
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed.promoBanners) && parsed.promoBanners.length > 0) {
-            const enabled = parsed.promoBanners.filter((b) => b && b.isActive !== false);
-            if (enabled.length > 0) {
-              setPromoBannersList(enabled);
-            }
-          }
-          if (parsed.ultimateKit) {
-            const norm = normalizeKitData(parsed.ultimateKit);
-            if (norm) setUltimateKit(norm);
-          }
-        }
-      } catch { }
-
-      // Fetch from backend API to ensure live sync across tabs and devices
-      try {
-        const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-        const bases = isLocal
-          ? ['http://localhost:5000', 'https://infinitocomics-68cr.onrender.com']
-          : ['https://infinitocomics-68cr.onrender.com', 'http://localhost:5000'];
-
-        for (const base of bases) {
-          try {
-            const res = await fetch(`${base}/shop/marketing/banners?_t=${Date.now()}`, {
-              headers: { 'Cache-Control': 'no-cache' },
-              cache: 'no-store',
-            }).then((r) => (r.ok ? r.json() : null));
-
-            if (res?.success && res.data) {
-              if (Array.isArray(res.data.promoBanners) && res.data.promoBanners.length > 0) {
-                const enabled = res.data.promoBanners.filter((b) => b && b.isActive !== false);
-                if (enabled.length > 0) {
-                  setPromoBannersList(enabled);
-                }
-              }
-              if (res.data.ultimateKit) {
-                const norm = normalizeKitData(res.data.ultimateKit);
-                if (norm) setUltimateKit(norm);
-              }
-              try {
-                localStorage.setItem("infinito_shop_banners", JSON.stringify(res.data));
-              } catch {}
-              break;
-            }
-          } catch {}
-        }
-      } catch {}
-
-      // Dedicated Ultimate Kit endpoint fetch to ensure freshest sync
-      try {
-        const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-        const bases = isLocal
-          ? ['http://localhost:5000', 'https://infinitocomics-68cr.onrender.com']
-          : ['https://infinitocomics-68cr.onrender.com', 'http://localhost:5000'];
-
-        for (const base of bases) {
-          try {
-            const kitRes = await fetch(`${base}/shop/marketing/ultimate-kit?_t=${Date.now()}`, {
-              headers: { 'Cache-Control': 'no-cache' },
-              cache: 'no-store',
-            }).then((r) => (r.ok ? r.json() : null));
-
-            if (kitRes?.success && kitRes.data) {
-              const norm = normalizeKitData(kitRes.data);
-              if (norm) {
-                setUltimateKit(norm);
-                try {
-                  const currentRaw = localStorage.getItem("infinito_shop_banners");
-                  const currentObj = currentRaw ? JSON.parse(currentRaw) : {};
-                  currentObj.ultimateKit = kitRes.data;
-                  localStorage.setItem("infinito_shop_banners", JSON.stringify(currentObj));
-                } catch {}
-              }
-              break;
-            }
-          } catch {}
-        }
-      } catch {}
+        const response = await fetch(`${BACKEND_URL}/shop/marketing/banners`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('Unable to load promotions');
+        const { data } = await response.json();
+        if (!active) return;
+        setPromoBannersList((Array.isArray(data?.promoBanners) ? data.promoBanners : []).filter(banner => banner?.isActive !== false && banner?.headline));
+        setUltimateKit(normalizeKitData(data?.ultimateKit));
+      } catch {
+        if (active) { setPromoBannersList([]); setUltimateKit(null); }
+      }
     };
-
     reloadBanners();
-
-    window.addEventListener("storage", reloadBanners);
-    window.addEventListener("focus", reloadBanners);
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") reloadBanners();
-    };
-    document.addEventListener("visibilitychange", handleVisibility);
-
-    // 3.5s background polling for live instant updates from Admin without reload
-    const pollInterval = setInterval(reloadBanners, 3500);
-
-    let bc;
-    try {
-      bc = new BroadcastChannel("infinito_banners_channel");
-      bc.onmessage = (e) => {
-        if (e.data?.type === "banners_updated") {
-          if (e.data.data?.ultimateKit) {
-            const norm = normalizeKitData(e.data.data.ultimateKit);
-            if (norm) setUltimateKit(norm);
-          }
-          if (Array.isArray(e.data.data?.promoBanners) && e.data.data.promoBanners.length > 0) {
-            const enabled = e.data.data.promoBanners.filter((b) => b && b.isActive !== false);
-            if (enabled.length > 0) setPromoBannersList(enabled);
-          } else {
-            reloadBanners();
-          }
-        }
-      };
-    } catch { }
-
-    return () => {
-      window.removeEventListener("storage", reloadBanners);
-      window.removeEventListener("focus", reloadBanners);
-      document.removeEventListener("visibilitychange", handleVisibility);
-      clearInterval(pollInterval);
-      if (bc) bc.close();
-    };
+    window.addEventListener('focus', reloadBanners);
+    const timer = setInterval(reloadBanners, 30000);
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', reloadBanners); };
   }, []);
 
   const scroll = (ref, dir) => {
@@ -328,6 +139,7 @@ const ShopMain = () => {
       {(() => {
         const promoList = promoBannersList;
         const currentPromo = promoList[promoIndex % promoList.length] || promoList[0];
+        if (!currentPromo) return null;
 
         return (
           <section className="py-8 md:py-10">
@@ -456,9 +268,14 @@ const ShopMain = () => {
 
         {!catsLoaded ? (
           <p className="text-center text-gray-500">Loading categories…</p>
+        ) : catalogError ? (
+          <div className="text-center text-gray-700" role="alert">
+            <p>Categories are temporarily unavailable.</p>
+            <button className="mt-2 underline" onClick={() => setCatalogAttempt((attempt) => attempt + 1)}>Try again</button>
+          </div>
         ) : categories.length === 0 ? (
           <p className="text-center text-gray-500">
-            No categories yet. Add one from the admin panel to see it here.
+            No categories are available yet.
           </p>
         ) : (
           <CategorySlider categories={categories} navigate={navigate} />
@@ -473,10 +290,14 @@ const ShopMain = () => {
 
         {!productsLoaded ? (
           <p className="text-center text-gray-500">Loading products…</p>
+        ) : catalogError ? (
+          <div className="text-center text-gray-700" role="alert">
+            <p>Products are temporarily unavailable.</p>
+            <button className="mt-2 underline" onClick={() => setCatalogAttempt((attempt) => attempt + 1)}>Try again</button>
+          </div>
         ) : products.length === 0 ? (
           <p className="text-center text-gray-500">
-            No featured products yet. Mark a product as{' '}
-            <span className="font-semibold">Featured</span> in the admin panel to see it here.
+            No featured products are available yet.
           </p>
         ) : (
           <div className="relative">
@@ -507,7 +328,7 @@ const ShopMain = () => {
       </section>
 
       {/* ─── ULTIMATE KIT BANNER ─────────────────────────────── */}
-      {ultimateKit.isActive !== false && (() => {
+      {ultimateKit && ultimateKit.isActive !== false && (() => {
         const kitImg = ultimateKit.image || ultimateKit.imageUrl || ultimateKitBanner;
         const kitTitle = ultimateKit.cardTitle || ultimateKit.title || "ULTIMATE KIT";
         const kitOrigPrice = String(ultimateKit.cleanOriginalPrice || ultimateKit.originalPrice || "").replace(/^₹\s*/, "");
@@ -674,31 +495,15 @@ const ShopMain = () => {
                   <div className="pt-3">
                     <button
                       type="button"
-                      onClick={() => {
-                        const kitItem = {
-                          productId: "ultimate-kit",
-                          size: "Standard",
-                          quantity: 1,
-                          unitPrice: Number(kitSalePrice) || 1999,
-                          selectedCharacter: selectedCharacter,
-                          product: {
-                            _id: "ultimate-kit",
-                            title: `${kitTitle} (${selectedCharacter})`,
-                            price: Number(kitSalePrice) || 1999,
-                            images: [kitImg],
-                            selectedCharacter: selectedCharacter,
-                            description: `Selected Comic Character: ${selectedCharacter}. ${(ultimateKit.features || []).join(", ")}`,
-                            includedProducts: ultimateKit.includedProducts || [],
-                          },
-                        };
+                      onClick={async () => {
                         try {
-                          localStorage.setItem("checkout_items", JSON.stringify([kitItem]));
-                          localStorage.setItem("checkout_mode", "single");
-                          localStorage.setItem("ultimate_kit_character", selectedCharacter);
-                        } catch (e) {
-                          console.error(e);
+                          const catalogue = await fetchProducts();
+                          const kit = catalogue.find(product => product.sku === ultimateKit.sku);
+                          if (!kit) { toast.info("The Ultimate Kit is not currently available for purchase."); return; }
+                          navigate(`/product/${kit.slug || kit.id}`);
+                        } catch {
+                          toast.error("The catalogue is temporarily unavailable.");
                         }
-                        navigate(`/checkout?mode=single&productId=ultimate-kit&character=${encodeURIComponent(selectedCharacter)}`);
                       }}
                       className="w-full py-3.5 px-6 rounded-lg bg-[#DD1215] hover:bg-red-700 active:scale-[0.99] text-white font-black text-sm md:text-base tracking-wider transition-all duration-150 shadow-md hover:shadow-lg cursor-pointer flex items-center justify-center gap-2 uppercase"
                     >
@@ -917,8 +722,10 @@ const ProductCard = ({ product }) => {
 
   const handleAddToCart = (e) => {
     e.stopPropagation();
-    const cleanPrice = Number(product.price || product.salePrice || product.basePrice || 1299);
-    const cleanMrp = Number(product.mrp || Math.round(cleanPrice * 1.6));
+    if (product.trackInventory && product.availableStock <= 0) { toast.error("This product is out of stock."); return; }
+    if (product.variants?.length) { navigate(`/product/${pid}`); return; }
+    const cleanPrice = Number(product.price ?? 0);
+    const cleanMrp = Number(product.mrp ?? cleanPrice);
     const effectiveSize = (Array.isArray(product.sizes) && product.sizes[0]) || "Standard";
     const itemSku = String(product.sku || "").trim();
     const itemImage = product.image || "";
@@ -942,7 +749,9 @@ const ProductCard = ({ product }) => {
           sku: itemSku,
           image: itemImage,
           description: product.description || "Special Edition INFINITO merchandise.",
-          rating: product.rating || 4.5,
+          rating: product.rating || 0,
+          availableStock: product.availableStock,
+          trackInventory: product.trackInventory,
         },
       })
     );
@@ -970,6 +779,7 @@ const ProductCard = ({ product }) => {
           <button
             type="button"
             onClick={handleAddToCart}
+            disabled={product.trackInventory && product.availableStock <= 0}
             className="w-8 h-8 rounded-full bg-white/85 hover:bg-white text-gray-700 hover:text-[#DD1215] flex items-center justify-center transition shadow-md cursor-pointer"
             title="Add to Cart"
             aria-label="Add to Cart"

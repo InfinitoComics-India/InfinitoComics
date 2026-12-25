@@ -44,14 +44,7 @@ export const getLoggedInUserName = () => {
 };
 
 export const DEFAULT_ADDRESS = {
-  name: "",
-  phone: "+91 98765 43210",
-  line1: "Sector 18, House No. 42, Green Park Extension, Sector 18",
-  city: "Chandigarh",
-  state: "Punjab",
-  pincode: "160018",
-  country: "India",
-  formatted: "Sector 18, House No. 42, Green Park Extension, Sector 18\nChandigarh, Punjab\n160018, India",
+  name: '', phone: '', line1: '', city: '', state: '', pincode: '', country: 'India', formatted: '',
 };
 
 export const getDeliveryAddress = () => {
@@ -59,6 +52,7 @@ export const getDeliveryAddress = () => {
     const raw = localStorage.getItem(ADDRESS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      if (parsed.line1 === 'Sector 18, House No. 42, Green Park Extension, Sector 18') return { ...DEFAULT_ADDRESS, name: getLoggedInUserName() };
       if (!parsed.name || parsed.name.toLowerCase() === 'aarav sharma' || parsed.name.toLowerCase() === 'valued customer') {
         parsed.name = getLoggedInUserName();
       }
@@ -83,8 +77,8 @@ export const sanitizePinCode = (raw) => {
 export const saveDeliveryAddress = (addr) => {
   try {
     const cleanName = (addr.name || '').trim() || getLoggedInUserName();
-    const cleanPhone = sanitizePhoneNumber(addr.phone) || '9876543210';
-    const cleanPin = sanitizePinCode(addr.pincode) || '160018';
+    const cleanPhone = sanitizePhoneNumber(addr.phone);
+    const cleanPin = sanitizePinCode(addr.pincode);
     const formatted = `${cleanName} (${cleanPhone})\n${addr.line1 || ''}\n${addr.city || ''}, ${addr.state || ''}\n${cleanPin}, ${addr.country || 'India'}`.trim();
     const toSave = {
       ...addr,
@@ -114,11 +108,12 @@ export const getSavedAddresses = () => {
   } catch { }
 
   const currentDefault = getDeliveryAddress();
+  if (!currentDefault.line1) return [];
   const initial = [
     {
       id: "addr_default_1",
       name: "Default Address",
-      phone: "+91 98765 43210",
+      phone: currentDefault.phone,
       line1: currentDefault.line1 || DEFAULT_ADDRESS.line1,
       city: currentDefault.city || DEFAULT_ADDRESS.city,
       state: currentDefault.state || DEFAULT_ADDRESS.state,
@@ -139,8 +134,8 @@ export const saveNewAddress = (addr) => {
     const list = getSavedAddresses();
     const newId = `addr_${Date.now()}`;
     const cleanName = (addr.name || '').trim() || getLoggedInUserName();
-    const cleanPhone = sanitizePhoneNumber(addr.phone) || '9876543210';
-    const cleanPin = sanitizePinCode(addr.pincode) || '160018';
+    const cleanPhone = sanitizePhoneNumber(addr.phone);
+    const cleanPin = sanitizePinCode(addr.pincode);
     const formatted = `${cleanName} (${cleanPhone})\n${addr.line1 || ''}\n${addr.city || ''}, ${addr.state || ''}\n${cleanPin}, ${addr.country || 'India'}`.trim();
 
     if (addr.isDefault || list.length === 0) {
@@ -233,13 +228,13 @@ export const setDefaultSavedAddress = (id) => {
 };
 
 export const getOrderItemPrice = (item) => {
-  if (!item) return 1299;
+  if (!item) return 0;
   const prod = item.product || {};
   const candidates = [
+    item.unitPrice,
     prod.price,
     prod.salePrice,
     prod.basePrice,
-    item.unitPrice,
     item.price,
     item.total && item.quantity ? item.total / item.quantity : item.total,
   ];
@@ -247,17 +242,17 @@ export const getOrderItemPrice = (item) => {
   for (const c of candidates) {
     if (c !== undefined && c !== null && c !== "") {
       const parsed = typeof c === "number" ? c : Number(String(c).replace(/[^0-9.]/g, ""));
-      if (!isNaN(parsed) && parsed > 0) return parsed;
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
     }
   }
-  return 1299;
+  return 0;
 };
 
 export const getOrderTotal = (order) => {
   if (!order) return 0;
   const candidates = [
-    order.total,
     order.pricing?.grandTotal,
+    order.total,
     order.totalAmount,
     order.grandTotal,
     order.amount,
@@ -266,7 +261,7 @@ export const getOrderTotal = (order) => {
   for (const c of candidates) {
     if (c !== undefined && c !== null && c !== "") {
       const parsed = typeof c === "number" ? c : Number(String(c).replace(/[^0-9.]/g, ""));
-      if (!isNaN(parsed) && parsed > 0) return parsed;
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
     }
   }
 
@@ -514,7 +509,8 @@ export const normalizeOrder = (ord) => {
     custName = custEmail === 'admin@infinitohq.com' ? 'Super Admin' : (deriveNameFromEmail(custEmail) || 'Customer');
   }
 
-  let addrName = ord.address?.name || '';
+  const address = ord.shippingAddress || ord.address || {};
+  let addrName = address.name || '';
   if (!addrName || addrName.toLowerCase() === 'aarav sharma' || addrName.toLowerCase() === 'valued customer' || custEmail === 'admin@infinitohq.com') {
     addrName = custName;
   }
@@ -527,23 +523,25 @@ export const normalizeOrder = (ord) => {
       email: custEmail,
     },
     address: {
-      ...(ord.address || {}),
+      ...address,
       name: addrName,
     },
     total,
+    status: ord.status || (ord.fulfillment?.status === "Unfulfilled" ? "Order Placed" : ord.fulfillment?.status),
     subtotal: ord.subtotal || Math.round(total / 1.18),
     pricing: {
       subtotal: ord.pricing?.subtotal || ord.subtotal || Math.round(total / 1.18),
       tax: ord.pricing?.tax || Number((total - (total / 1.18)).toFixed(2)),
       shipping: ord.pricing?.shipping || 0,
       grandTotal: total,
+      discount: ord.pricing?.discount ?? 0,
     },
     items,
     paymentMethod: ord.paymentMethod || ord.payment?.method || (isCOD ? "COD" : "UPI"),
     payment: {
       ...(ord.payment || {}),
       method: ord.payment?.method || ord.paymentMethod || (isCOD ? "COD" : "Razorpay (UPI)"),
-      status: isCOD ? "COD" : (ord.payment?.status || "Paid"),
+      status: ord.payment?.status || (isCOD ? "COD" : "Pending"),
     },
   };
 };
@@ -591,330 +589,36 @@ export const generateOrderCode = () => {
   return `INF-${yy}${mm}${dd}-${rand}`;
 };
 
-export const createOrder = ({ items = [], address = null, paymentMethod = "UPI", coupon = null, discount = 0 }) => {
-  const orderNumber = generateOrderCode();
-  const orderId = `#${orderNumber}`;
-  const now = new Date();
+const customerAuthorization = () => {
+  const token = localStorage.getItem('authtoken') || localStorage.getItem('token');
+  if (!token) throw new Error('Please sign in to your Infinito account.');
+  return { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 };
+};
 
-  // Dynamic delivery milestone dates
-  const placedDate = formatOrderDate(now, 0);
-  const dispatchedDate = formatOrderDate(now, 2);
-  const outForDeliveryDate = formatOrderDate(now, 4);
-  const deliveredDate = formatOrderDate(now, 6);
-
-  const cleanItems = (items || []).map((item) => {
-    const prod = item.product || {};
-    const price = getOrderItemPrice(item);
-    const qty = Number(item.quantity || 1);
-    const name = getOrderItemName(item);
-    const image = getOrderItemImage(item);
-
-    const itemSku = item.sku || prod.sku || `INF-${name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase()}-${item.size || 'M'}`;
-
-    return {
-      ...item,
-      quantity: qty,
-      unitPrice: price,
-      name,
-      sku: itemSku,
-      thumbnail: image,
-      image,
-      total: price * qty,
-      product: {
-        ...prod,
-        name,
-        title: name,
-        price,
-        image,
-        sku: itemSku,
-      },
-    };
-  });
-
-  const subtotal = cleanItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-  const tax = Number((subtotal * 0.18).toFixed(2));
-  const discountAmount = Number(discount || coupon?.discount || coupon?.discountAmount || 0);
-  const total = Number(Math.max(0, subtotal + tax - discountAmount).toFixed(2));
-  const cancellationFee = 199;
-  const refundAmount = Number(Math.max(0, total - cancellationFee).toFixed(2));
-
-  // Pull customer profile if logged in
-  const loggedInName = getLoggedInUserName();
-  let customerInfo = {
-    name: loggedInName,
-    email: "customer@infinitohq.com",
-    phone: "+91 98765 43210",
-  };
-  try {
-    const userRaw = localStorage.getItem("user");
-    if (userRaw) {
-      const u = JSON.parse(userRaw);
-      const uEmail = (u.email || customerInfo.email).toLowerCase().trim();
-      const uName = (u.name || u.username || u.fullName || '').trim();
-      let resolvedName = loggedInName;
-      if (uEmail === 'admin@infinitohq.com') {
-        resolvedName = 'Super Admin';
-      } else if (uName && uName.toLowerCase() !== 'valued customer' && uName.toLowerCase() !== 'aarav sharma') {
-        resolvedName = uName;
-      } else if (uEmail) {
-        resolvedName = deriveNameFromEmail(uEmail);
-      }
-      customerInfo = {
-        name: resolvedName,
-        email: uEmail,
-        phone: sanitizePhoneNumber(u.phone) || customerInfo.phone,
-      };
-    }
-  } catch { }
-
-  const activeAddr = address || getDeliveryAddress();
-  if (activeAddr.name && activeAddr.name.trim() && activeAddr.name.toLowerCase() !== 'valued customer' && activeAddr.name.toLowerCase() !== 'aarav sharma') {
-    if (customerInfo.email !== 'admin@infinitohq.com') {
-      customerInfo.name = activeAddr.name.trim();
-    }
-  }
-  if (!customerInfo.name || customerInfo.name.toLowerCase() === 'aarav sharma') {
-    customerInfo.name = customerInfo.email === 'admin@infinitohq.com' ? 'Super Admin' : (deriveNameFromEmail(customerInfo.email) || 'Customer');
-  }
-  const cleanPhone = sanitizePhoneNumber(activeAddr.phone || customerInfo.phone) || '9876543210';
-  const cleanPin = sanitizePinCode(activeAddr.pincode) || '160018';
-  customerInfo.phone = cleanPhone;
-
-  const sanitizedAddr = {
-    ...activeAddr,
-    name: customerInfo.name,
-    phone: cleanPhone,
-    pincode: cleanPin,
-    country: activeAddr.country || 'India',
-    formatted: activeAddr.formatted || `${activeAddr.line1 || ''}\n${activeAddr.city || ''}, ${activeAddr.state || ''}\n${cleanPin}, ${activeAddr.country || 'India'}`.trim(),
-  };
-
-  const isCOD = String(paymentMethod || '').toUpperCase() === 'COD' || String(paymentMethod || '').toLowerCase().includes('cash on delivery');
-
-  const newOrder = {
-    orderId,
-    id: orderNumber.toString(),
-    createdAt: now.toISOString(),
-    customer: customerInfo,
-    items: cleanItems,
-    address: sanitizedAddr,
-    paymentMethod,
-    payment: {
-      method: isCOD ? "Cash on Delivery (COD)" : paymentMethod,
-      status: isCOD ? "COD" : "Paid",
-      date: now.toISOString(),
-    },
-    subtotal,
-    taxPercent: 18,
-    discount: discountAmount,
-    coupon: coupon ? {
-      code: coupon.code,
-      discount: discountAmount,
-      type: coupon.type,
-      title: coupon.title,
-    } : null,
-    total,
-    pricing: {
-      subtotal,
-      tax,
-      discount: discountAmount,
-      discountCode: coupon?.code || '',
-      shipping: 0,
-      grandTotal: total,
-    },
-    cancellationFee,
-    refundAmount,
-    status: isCOD ? "Order Placed" : "Processing",
-    fulfillment: {
-      status: isCOD ? "Unfulfilled" : "Processing",
-      qikink: {
-        sent: !isCOD,
-        sentAt: !isCOD ? now.toISOString() : null,
-        qikinkOrderId: !isCOD ? `QIK-${orderNumber.replace(/[^a-zA-Z0-9]/g, '').slice(0, 15)}` : null,
-        status: !isCOD ? "In Production" : "Pending Dispatch",
-      },
-      tracking: {
-        carrier: "BlueDart Express",
-        trackingNumber: "",
-        trackingUrl: "",
-        estimatedDelivery: deliveredDate,
-      },
-    },
-    timeline: {
-      placedDate,
-      sentToQikink: isCOD ? null : placedDate,
-      dispatchedDate,
-      outForDeliveryDate,
-      deliveredDate,
-    },
-  };
-
-  try {
-    const raw = localStorage.getItem(ORDERS_KEY);
-    const list = raw ? JSON.parse(raw) : [];
-    list.unshift(newOrder);
-    localStorage.setItem(ORDERS_KEY, JSON.stringify(list));
-    localStorage.setItem(CURRENT_ORDER_KEY, JSON.stringify(newOrder));
-    window.dispatchEvent(new Event("storage"));
-    window.dispatchEvent(new CustomEvent("infinito_order_placed", { detail: newOrder }));
-
-    // Broadcast across same-origin tabs and dev ports
-    try {
-      if (typeof window !== "undefined" && window.BroadcastChannel) {
-        const bus = new BroadcastChannel("infinito_orders_bus");
-        bus.postMessage({ type: "infinito_orders_sync", orders: list });
-      }
-    } catch { }
-  } catch (e) {
-    console.error("Failed to store order:", e);
-  }
-
-  // Persist to backend (Render + local port 5000)
-  try {
-    axios.post(`${BASE_URL}/shop/orders`, newOrder).catch(() => { });
-    axios.post("http://localhost:5000/shop/orders", newOrder).catch(() => { });
-  } catch { }
-
-  return newOrder;
+export const createOrder = async ({ items, address, paymentMethod, coupon, expectedTotal, requestId }) => {
+  const { data } = await axios.post(`${BASE_URL}/shop/orders`, {
+    items: items.map(item => ({ productId: item.productId, size: item.size, variant: item.variant, quantity: item.quantity })),
+    address, paymentMethod, coupon: coupon?.code || null, expectedTotal, requestId,
+  }, customerAuthorization());
+  if (!data?.success || !data.data?.orderId) throw new Error('Order was not confirmed.');
+  return normalizeOrder(data.data);
 };
 
 export const fetchOrderByIdFromApi = async (idOrHash) => {
-  const clean = String(idOrHash || '').replace(/^#/, '').trim();
-  if (!clean) return null;
-  try {
-    const res = await axios.get(`${BASE_URL}/shop/orders/${clean}`, { timeout: 4000 });
-    if (res.data?.success && res.data?.data) {
-      const norm = normalizeOrder(res.data.data);
-      try {
-        const raw = localStorage.getItem(ORDERS_KEY);
-        const list = raw ? JSON.parse(raw) : [];
-        const idx = list.findIndex(
-          (o) => String(o.id) === clean || String(o.orderId) === `#${clean}` || String(o.orderId) === clean
-        );
-        if (idx !== -1) {
-          list[idx] = { ...list[idx], ...norm };
-        } else {
-          list.unshift(norm);
-        }
-        localStorage.setItem(ORDERS_KEY, JSON.stringify(list));
-      } catch { }
-      return norm;
-    }
-  } catch { }
-  return getOrderById(idOrHash);
+  const id = String(idOrHash || '').replace(/^#/, '').trim();
+  if (!id) return null;
+  const { data } = await axios.get(`${BASE_URL}/shop/orders/customer/${encodeURIComponent(id)}`, customerAuthorization());
+  return data?.success ? normalizeOrder(data.data) : null;
 };
 
-export const getOrderById = (idOrHash) => {
-  if (!idOrHash) {
-    try {
-      const cur = localStorage.getItem(CURRENT_ORDER_KEY);
-      if (cur) return normalizeOrder(JSON.parse(cur));
-    } catch { }
-  }
-
-  const clean = String(idOrHash || "").replace(/^#/, "").trim();
-  try {
-    const raw = localStorage.getItem(ORDERS_KEY);
-    const list = raw ? JSON.parse(raw) : [];
-    const found = list.find(
-      (o) => String(o.id) === clean || String(o.orderId) === `#${clean}` || String(o.orderId) === clean
-    );
-    if (found) return normalizeOrder(found);
-
-    const cur = localStorage.getItem(CURRENT_ORDER_KEY);
-    if (cur) return normalizeOrder(JSON.parse(cur));
-  } catch { }
-
-  // Fallback demo order matching SS2-SS4 if none exists
-  return normalizeOrder({
-    orderId: `#4721`,
-    id: "4721",
-    createdAt: new Date().toISOString(),
-    status: "Order Placed",
-    items: [
-      {
-        productId: "demo-tshirt-1",
-        size: "M",
-        quantity: 1,
-        product: {
-          name: "INFINITO",
-          title: "INFINITO Premium Tshirt",
-          price: 1299,
-          mrp: 2599,
-          rating: 4.5,
-          image: "https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=800&auto=format&fit=crop&q=80",
-          description: "The Special Edition Crimson Red T-Shirt is designed to capture the energy, passion, and spirit of INFINITO. Featuring a deep crimson red color with a clean, statement-driven d...",
-        },
-      },
-      {
-        productId: "demo-tshirt-2",
-        size: "M",
-        quantity: 1,
-        product: {
-          name: "INFINITO",
-          title: "INFINITO Premium Tshirt",
-          price: 1299,
-          mrp: 2599,
-          rating: 4.5,
-          image: "https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=800&auto=format&fit=crop&q=80",
-          description: "The Special Edition Crimson Red T-Shirt is designed to capture the energy, passion, and spirit of INFINITO. Featuring a deep crimson red color with a clean, statement-driven d...",
-        },
-      },
-    ],
-    address: DEFAULT_ADDRESS,
-    paymentMethod: "UPI",
-    total: 3065.64,
-    cancellationFee: 199,
-    refundAmount: 2866.64,
-    timeline: {
-      placedDate: formatOrderDate(new Date(), 0),
-      dispatchedDate: formatOrderDate(new Date(), 2),
-      outForDeliveryDate: formatOrderDate(new Date(), 4),
-      deliveredDate: formatOrderDate(new Date(), 6),
-    },
-  });
-};
-
-export const cancelOrder = (orderId, reasonData) => {
-  const clean = String(orderId || "").replace(/^#/, "").trim();
-  try {
-    const raw = localStorage.getItem(ORDERS_KEY);
-    const list = raw ? JSON.parse(raw) : [];
-    const index = list.findIndex(
-      (o) => String(o.id) === clean || String(o.orderId) === `#${clean}`
-    );
-
-    let updatedOrder = null;
-    if (index !== -1) {
-      list[index].status = "Cancelled";
-      list[index].cancelledAt = new Date().toISOString();
-      list[index].cancellationReason = reasonData;
-      updatedOrder = list[index];
-      localStorage.setItem(ORDERS_KEY, JSON.stringify(list));
-    }
-
-    const cur = localStorage.getItem(CURRENT_ORDER_KEY);
-    if (cur) {
-      const curOrder = JSON.parse(cur);
-      if (String(curOrder.id) === clean || String(curOrder.orderId) === `#${clean}` || !orderId) {
-        curOrder.status = "Cancelled";
-        curOrder.cancelledAt = new Date().toISOString();
-        curOrder.cancellationReason = reasonData;
-        updatedOrder = curOrder;
-        localStorage.setItem(CURRENT_ORDER_KEY, JSON.stringify(curOrder));
-      }
-    }
-
-    return updatedOrder || { orderId: `#${clean}`, status: "Cancelled", ...reasonData };
-  } catch (e) {
-    console.error("Failed to cancel order:", e);
-    return null;
-  }
+export const cancelOrder = async () => {
+  throw new Error('Online cancellation is currently unavailable. Please contact support regarding your order.');
 };
 
 // Generates and prints a clean, downloadable PDF invoice
 export const downloadInvoicePdf = (order) => {
-  const ord = normalizeOrder(order || getOrderById());
+  const ord = normalizeOrder(order);
+  if (!ord) return;
   const printWindow = window.open("", "_blank", "width=800,height=900");
   if (!printWindow) {
     alert("Please allow popups to download the invoice PDF.");
@@ -1030,34 +734,8 @@ export const downloadInvoicePdf = (order) => {
 export const printOrderInvoice = downloadInvoicePdf;
 
 // Fetch customer orders with live Qikink tracking information
-export const fetchCustomerOrders = async (email, userId) => {
-  let orders = [];
-  const base = BASE_URL || 'https://infinitocomics-68cr.onrender.com';
-
-  if (email || userId) {
-    try {
-      const params = new URLSearchParams();
-      if (email) params.append('email', email);
-      if (userId) params.append('userId', userId);
-      const res = await axios.get(`${base}/shop/orders/customer/history?${params.toString()}`, { timeout: 8000 });
-      if (res.data?.success && Array.isArray(res.data.data)) {
-        orders = res.data.data;
-      }
-    } catch (err) {
-      console.warn('Could not fetch orders from remote backend:', err?.message);
-    }
-  }
-
-  // Merge with locally saved orders
-  const local = getOrders();
-  const merged = [...orders];
-  local.forEach((lo) => {
-    const loId = lo.orderId || lo.id || lo._id;
-    if (!merged.some((mo) => (mo.orderId || mo.id || mo._id) === loId)) {
-      merged.push(lo);
-    }
-  });
-
-  return merged.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+export const fetchCustomerOrders = async () => {
+  const { data } = await axios.get(`${BASE_URL}/shop/orders/customer/history`, customerAuthorization());
+  if (!data?.success || !Array.isArray(data.data)) throw new Error('Could not load your order history.');
+  return data.data.map(normalizeOrder);
 };
-

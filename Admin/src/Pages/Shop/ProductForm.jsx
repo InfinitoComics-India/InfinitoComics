@@ -146,6 +146,7 @@ const ProductForm = () => {
 
       const rawImages = Array.isArray(product.images) ? product.images : [];
       const loadedImages = rawImages.map((img, idx) => ({
+        ...(typeof img === 'object' ? img : {}),
         url: typeof img === 'string' ? img : (img?.url || ''),
         alt: typeof img === 'object' ? (img?.alt || '') : '',
         isPrimary: typeof img === 'object' && img?.isPrimary !== undefined ? Boolean(img.isPrimary) : idx === 0,
@@ -195,28 +196,26 @@ const ProductForm = () => {
 
       if (newItems.length > 0) {
         const filesToUpload = newItems.map((item) => item.file);
-        try {
-          const uploadResponse = await uploadProductImages(filesToUpload);
-          const uploadedData = extractList(uploadResponse);
-
-          newItems.forEach((item, idx) => {
-            if (uploadedData[idx]?.url) {
-              uploadedUrlMap.set(item, uploadedData[idx].url);
-            }
-          });
-        } catch (uploadErr) {
-          console.warn('Backend image upload returned error, falling back to local Data URIs:', uploadErr);
-          // If server upload fails, newItems already have item.url as reader.result (data URI)
-          // so uploadedUrlMap won't override them, and finalImages safely uses item.url!
+        const uploadResponse = await uploadProductImages(filesToUpload);
+        const uploadedData = extractList(uploadResponse);
+        if (uploadedData.length !== newItems.length || uploadedData.some(item => !item.url)) {
+          throw new Error('Image storage did not confirm every upload.');
         }
+        newItems.forEach((item, idx) => uploadedUrlMap.set(item, uploadedData[idx]));
       }
 
       // 2. Build final uploadedImages array in the EXACT dragged order with isPrimary preserved
       const hasAnyPrimary = images.some((img) => img.isPrimary);
       const finalImages = images.map((img, index) => {
-        const finalUrl = img.isNew ? (uploadedUrlMap.get(img) || img.url) : img.url;
+        const uploaded = img.isNew ? uploadedUrlMap.get(img) : img;
         return {
-          url: finalUrl,
+          url: uploaded.url,
+          publicId: uploaded.publicId,
+          format: uploaded.format,
+          width: uploaded.width,
+          height: uploaded.height,
+          resourceType: uploaded.resourceType,
+          displayOrder: index,
           alt: img.alt || formData.name || 'Product Image',
           isPrimary: hasAnyPrimary ? Boolean(img.isPrimary) : index === 0,
         };
@@ -226,10 +225,12 @@ const ProductForm = () => {
       const cleanVariants = (variants || [])
         .filter(v => v.name && v.name.trim())
         .map(v => ({
+          _id: v._id,
           name: v.name.trim(),
           options: (v.options || [])
             .filter(opt => opt.value && String(opt.value).trim())
             .map(opt => ({
+              _id: opt._id,
               value: String(opt.value).trim(),
               price: Number(opt.price) || 0,
               stock: Number(opt.stock) || 0,

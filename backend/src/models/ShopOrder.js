@@ -12,6 +12,8 @@ const orderItemSchema = new mongoose.Schema({
   quantity: { type: Number, required: true, min: 1, default: 1 },
   unitPrice: { type: Number, required: true, default: 0 },
   total: { type: Number, required: true, default: 0 },
+  inventoryTracked: { type: Boolean, default: false },
+  inventoryOptionIds: [{ type: String }],
 }, { _id: false });
 
 const shopOrderSchema = new mongoose.Schema({
@@ -53,6 +55,7 @@ const shopOrderSchema = new mongoose.Schema({
     formatted: { type: String, default: '' },
   },
   items: [orderItemSchema],
+  inventoryCommitted: { type: Boolean, default: false },
   pricing: {
     subtotal: { type: Number, required: true, default: 0 },
     shipping: { type: Number, default: 0 },

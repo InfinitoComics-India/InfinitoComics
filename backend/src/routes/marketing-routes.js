@@ -1,7 +1,10 @@
 import express from "express";
 import MarketingBanner from "../models/MarketingBanner.js";
+import { adminauthenticate } from '../middleware/adminauth.js';
+import { checkRole } from '../middleware/roleCheck.js';
 
 const router = express.Router();
+const adminGuard = [adminauthenticate, checkRole(['superadmin', 'shop_admin', 'employee'])];
 
 // GET /shop/marketing/banners - Public endpoint so storefront and admin can fetch banners
 router.get("/banners", async (req, res) => {
@@ -79,10 +82,10 @@ const updatePromoBarsHandler = async (req, res) => {
   }
 };
 
-router.put("/promo-bars", updatePromoBarsHandler);
-router.post("/promo-bars", updatePromoBarsHandler);
-router.put("/banners/promo-bars", updatePromoBarsHandler);
-router.post("/banners/promo-bars", updatePromoBarsHandler);
+router.put("/promo-bars", ...adminGuard, updatePromoBarsHandler);
+router.post("/promo-bars", ...adminGuard, updatePromoBarsHandler);
+router.put("/banners/promo-bars", ...adminGuard, updatePromoBarsHandler);
+router.post("/banners/promo-bars", ...adminGuard, updatePromoBarsHandler);
 
 // GET /shop/marketing/ultimate-kit - Get Ultimate Kit card data
 router.get("/ultimate-kit", async (req, res) => {
@@ -145,8 +148,8 @@ const updateUltimateKitHandler = async (req, res) => {
   }
 };
 
-router.put("/ultimate-kit", updateUltimateKitHandler);
-router.post("/ultimate-kit", updateUltimateKitHandler);
+router.put("/ultimate-kit", ...adminGuard, updateUltimateKitHandler);
+router.post("/ultimate-kit", ...adminGuard, updateUltimateKitHandler);
 
 // PUT /shop/marketing/banners - Update or create marketing banners
 const updateAllBannersHandler = async (req, res) => {
@@ -182,7 +185,7 @@ const updateAllBannersHandler = async (req, res) => {
   }
 };
 
-router.put("/banners", updateAllBannersHandler);
-router.post("/banners", updateAllBannersHandler);
+router.put("/banners", ...adminGuard, updateAllBannersHandler);
+router.post("/banners", ...adminGuard, updateAllBannersHandler);
 
 export default router;

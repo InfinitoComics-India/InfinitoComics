@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import { ChevronDown, ChevronUp, Heart, ShoppingCart } from "lucide-react";
 import { toast } from "react-toastify";
@@ -73,8 +73,10 @@ const CategoryProductCard = ({ product, navigate }) => {
 
   const handleAddToCart = (e) => {
     e.stopPropagation();
-    const cleanPrice = Number(product.price || product.salePrice || product.basePrice || 1299);
-    const cleanMrp = Number(product.mrp || Math.round(cleanPrice * 1.6));
+    if (product.trackInventory && product.availableStock <= 0) { toast.error("This product is out of stock."); return; }
+    if (product.variants?.length) { navigate(`/product/${pid}`); return; }
+    const cleanPrice = Number(product.price ?? 0);
+    const cleanMrp = Number(product.mrp ?? cleanPrice);
     const effectiveSize = (Array.isArray(product.sizes) && product.sizes[0]) || "Standard";
     const itemSku = String(product.sku || "").trim();
     const itemImage = product.image || "";
@@ -98,7 +100,9 @@ const CategoryProductCard = ({ product, navigate }) => {
           sku: itemSku,
           image: itemImage,
           description: product.description || "Special Edition INFINITO merchandise.",
-          rating: product.rating || 4.5,
+          rating: product.rating || 0,
+          availableStock: product.availableStock,
+          trackInventory: product.trackInventory,
         },
       })
     );
@@ -121,6 +125,7 @@ const CategoryProductCard = ({ product, navigate }) => {
           <button
             type="button"
             onClick={handleAddToCart}
+            disabled={product.trackInventory && product.availableStock <= 0}
             className="w-8 h-8 rounded-full bg-white/85 hover:bg-white text-gray-700 hover:text-[#DD1215] flex items-center justify-center transition shadow-md cursor-pointer"
             title="Add to Cart"
             aria-label="Add to Cart"
@@ -155,11 +160,15 @@ const CategoryProductCard = ({ product, navigate }) => {
 const ShopCategory = () => {
   const navigate = useNavigate();
   const { categoryName } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = (searchParams.get("search") || "").trim().toLowerCase();
 
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [categoryLabel, setCategoryLabel] = useState("");
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
 
   const [openSections, setOpenSections] = useState({
     category: true,
@@ -179,6 +188,7 @@ const ShopCategory = () => {
     let cancelled = false;
     (async () => {
       setLoading(true);
+      setCatalogError(false);
       setPage(1);
       try {
         const [prods, cats] = await Promise.all([
@@ -214,7 +224,10 @@ const ShopCategory = () => {
         setCategories(Array.isArray(cats) ? cats : []);
       } catch (err) {
         console.error("Failed to load products for category:", err);
-        if (!cancelled) setProducts([]);
+        if (!cancelled) {
+          setProducts([]);
+          setCatalogError(true);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -222,7 +235,7 @@ const ShopCategory = () => {
     return () => {
       cancelled = true;
     };
-  }, [categoryName]);
+  }, [categoryName, catalogAttempt]);
 
   // Dynamic filter sections with real Category options
   const filterSections = useMemo(() => {
@@ -231,8 +244,7 @@ const ShopCategory = () => {
       .map((p) => (p.category?.name || p.categoryName || (typeof p.category === "string" ? p.category : "") || "")?.trim())
       .filter(Boolean);
     const combined = Array.from(new Set([...fromApi, ...fromProds]));
-    const fallback = ["T-Shirts", "Hoodies", "Comics", "Graphic Novels", "Accessories", "Bags", "Caps"];
-    const finalOptions = combined.length > 0 ? combined : fallback;
+    const finalOptions = combined;
 
     const categorySection = {
       key: "category",
@@ -260,6 +272,7 @@ const ShopCategory = () => {
   // Apply filters client-side (Category, Sizes, Price, Discounts, Shop For), plus sort choice.
   const visibleProducts = useMemo(() => {
     let list = [...products];
+    if (search) list = list.filter(p => [p.title, p.name, p.description, p.sku, p.categoryName, ...(p.variants || []).map(v => v.sku)].some(value => String(value || "").toLowerCase().includes(search)));
 
     // Filter by Category
     const selectedCats = selected.category || [];
@@ -345,7 +358,9 @@ const ShopCategory = () => {
     }
 
     return list;
-  }, [products, selected, sortBy]);
+  }, [products, selected, sortBy, search]);
+
+  useEffect(() => { setPage(1); }, [search]);
 
   const totalPages = Math.max(1, Math.ceil(visibleProducts.length / PAGE_SIZE));
   const pagedProducts = visibleProducts.slice(
@@ -404,7 +419,8 @@ const ShopCategory = () => {
           {/* ── Main content ───────────────────────────────── */}
           <main className="flex-1 min-w-0">
             <div className="flex items-center justify-between mb-6">
-              <h1 className="text-2xl md:text-3xl font-bold">{categoryLabel}</h1>
+              <h1 className="text-2xl md:text-3xl font-bold">{search ? `Search results for “${search}”` : categoryLabel || "All Products"}</h1>
+              {search && <button className="text-sm underline" onClick={() => setSearchParams({})}>Clear search</button>}
 
               <div className="relative">
                 <button
@@ -449,9 +465,14 @@ const ShopCategory = () => {
                 <div className="inline-block animate-spin rounded-full h-10 w-10 border-b-2 border-[#DD1215]" />
                 <p className="mt-4 text-gray-500">Loading products…</p>
               </div>
+            ) : catalogError ? (
+              <div className="text-center py-16" role="alert">
+                <p>Products are temporarily unavailable.</p>
+                <button onClick={() => setCatalogAttempt((attempt) => attempt + 1)} className="mt-4 px-6 py-2 border border-gray-300 rounded text-sm hover:bg-gray-50">Try again</button>
+              </div>
             ) : visibleProducts.length === 0 ? (
               <div className="text-center py-16">
-                <p className="text-gray-500">No products in this category yet.</p>
+                <p className="text-gray-500">{search ? "No matching products found." : "No products match your selection."}</p>
                 <button
                   onClick={() => navigate("/")}
                   className="mt-4 px-6 py-2 border border-gray-300 rounded text-sm hover:bg-gray-50"

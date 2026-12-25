@@ -1,5 +1,6 @@
 import express from "express";
 import bodyParser from "body-parser";
+import mongoose from "mongoose";
 import dns from "dns";
 
 // Fix for Node.js v18+ on Windows: SRV DNS queries fail with local resolver
@@ -180,6 +181,11 @@ app.use('/shop/marketing', marketingRoutes);
 
 app.get('/', (req, res) => {
   res.send('Backend is up and running!');
+});
+
+app.get('/health', (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable' });
 });
 
 const storage = multer.memoryStorage();

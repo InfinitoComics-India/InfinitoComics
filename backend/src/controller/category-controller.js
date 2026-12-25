@@ -35,7 +35,7 @@ const getAllCategories = async (req, res) => {
 
     const filters = {
       // If an explicit status is provided in the query, respect it
-      status: req.query.status,
+      status: isAdminRoute ? req.query.status : 'active',
       // Admin routes should include categories of all statuses
       includeAll: isAdminRoute && !req.query.status,
     };

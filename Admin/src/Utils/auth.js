@@ -82,12 +82,6 @@ export const getRoles = () => {
     // Ignore decode error
   }
 
-  // If token is valid, grant superadmin default to ensure dashboard accessibility
-  const token = localStorage.getItem("authToken");
-  if (token && isTokenValid(token)) {
-    return ["superadmin"];
-  }
-
   return [];
 };
 

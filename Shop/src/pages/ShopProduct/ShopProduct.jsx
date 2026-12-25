@@ -60,6 +60,8 @@ const ShopProduct = () => {
   const [product, setProduct] = useState(null);
   const [suggested, setSuggested] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [activeImage, setActiveImage] = useState(0);
   const [selectedSize, setSelectedSize] = useState("");
   const [selectedColor, setSelectedColor] = useState("");
@@ -158,9 +160,12 @@ const ShopProduct = () => {
 
     const loadProductData = async () => {
       setLoading(true);
+      setLoadError(false);
       setProduct(null);
       setSuggested([]);
       setActiveImage(0);
+      setSelectedSize("");
+      setSelectedColor("");
 
       try {
         const p = await fetchProductBySlug(slug);
@@ -176,8 +181,7 @@ const ShopProduct = () => {
           }
 
           // Initialize color
-          const colors = p.colors || ["Black", "Crimson Red", "White", "Navy"];
-          setSelectedColor(colors[0] || "Black");
+          setSelectedColor(p.colors?.[0] || "");
 
           // Category-matched similar products (EXACTLY 2 lines = 8 items)
           const catSlug = p.categorySlug || p.category || "";
@@ -208,6 +212,7 @@ const ShopProduct = () => {
         }
       } catch (err) {
         console.error("Error loading product:", err);
+        if (!cancelled) setLoadError(true);
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -220,38 +225,11 @@ const ShopProduct = () => {
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, loadAttempt]);
 
   // 2. Size Options Memo
-  const sizeOptions = useMemo(() => {
-    if (product?.sizes && Array.isArray(product.sizes) && product.sizes.length > 0) {
-      return product.sizes;
-    }
-    if (Array.isArray(product?.variants) && product.variants.length > 0) {
-      const derived = [];
-      for (const v of product.variants) {
-        if (Array.isArray(v.options) && v.options.length > 0) {
-          for (const opt of v.options) {
-            const val = String(opt.value || opt.name || opt.size || "").trim();
-            if (val) derived.push(val.toUpperCase());
-          }
-        } else {
-          const val = String(v.size || v.value || v.name || "").trim();
-          if (val) derived.push(val.toUpperCase());
-        }
-      }
-      if (derived.length > 0) return Array.from(new Set(derived));
-    }
-    return ["XS", "S", "M", "L", "XL", "XXL"];
-  }, [product]);
-
-  // Color options
-  const colorOptions = useMemo(() => {
-    if (Array.isArray(product?.colors) && product.colors.length > 0) {
-      return product.colors;
-    }
-    return ["Black", "Crimson Red", "White", "Navy"];
-  }, [product]);
+  const sizeOptions = product?.sizes || [];
+  const colorOptions = product?.colors || [];
 
   // Sync selected size
   useEffect(() => {
@@ -283,36 +261,12 @@ const ShopProduct = () => {
   }, [product]);
 
   // Active Variant matching selected size
-  const activeVariant = useMemo(() => {
-    if (!product?.variants || !Array.isArray(product.variants) || product.variants.length === 0) {
-      return null;
-    }
-    for (const v of product.variants) {
-      if (Array.isArray(v.options)) {
-        const found = v.options.find(
-          (opt) =>
-            String(opt.value || opt.name || opt.size || "").toUpperCase() ===
-            String(selectedSize || "").toUpperCase()
-        );
-        if (found) {
-          return {
-            size: String(found.value || found.name || "").toUpperCase(),
-            sku: found.sku,
-            price: Number(found.price) || 0,
-            stock: Number(found.stock) || 0,
-          };
-        }
-      } else {
-        if (
-          String(v.size || v.value || v.name || "").toUpperCase() ===
-          String(selectedSize || "").toUpperCase()
-        ) {
-          return v;
-        }
-      }
-    }
-    return product.variants[0] || null;
-  }, [product, selectedSize]);
+  const selectedVariants = (product?.variants || []).filter(variant => {
+    const value = /colou?r|shade/i.test(variant.name) ? selectedColor : selectedSize;
+    return value && String(variant.value || variant.size).toLowerCase() === value.toLowerCase();
+  });
+  const activeVariant = selectedVariants.find(variant => variant.price > 0) || selectedVariants[0];
+  const outOfStock = product?.trackInventory && (product.availableStock <= 0 || selectedVariants.some(variant => variant.stock <= 0));
 
   // Pricing calculations
   const displayedPrice = useMemo(() => {
@@ -328,7 +282,7 @@ const ShopProduct = () => {
     if (product.mrp && Number(product.mrp) > displayedPrice) {
       return Number(product.mrp);
     }
-    return Math.round(displayedPrice * 1.6);
+    return displayedPrice;
   }, [product, displayedPrice]);
 
   const discountPercent = useMemo(() => {
@@ -366,23 +320,16 @@ const ShopProduct = () => {
     if (product.specs && typeof product.specs === "object" && Object.keys(product.specs).length > 0) {
       return Object.entries(product.specs).map(([label, value]) => ({ label, value }));
     }
-    return [
-      { label: "Sleeve Length", value: "Half Sleeve" },
-      { label: "Fit", value: "Regular Fit" },
-      { label: "Length", value: "Regular" },
-      { label: "Neck", value: "Hooded / Crew Neck" },
-      { label: "Fabric", value: "100% Premium Cotton" },
-      { label: "Transparency", value: "Opaque" },
-      { label: "Wash Care", value: "Machine Wash Cold" },
-      { label: "Country of Origin", value: "India" },
-    ];
+    return [];
   }, [product]);
 
   // ─── ACTION HANDLERS ────────────────────────────────────────────────────
   const handleAddToCart = (item = product) => {
     if (!item) return;
-    const cleanPrice = Number(activeVariant?.price || item.price || item.salePrice || item.basePrice || 1299);
-    const cleanMrp = Number(item.mrp || Math.round(cleanPrice * 1.6));
+    if (item !== product) { handleSelectSuggested(item); return; }
+    if (outOfStock) { toast.error("This product or variant is out of stock."); return; }
+    const cleanPrice = Number(activeVariant?.price > 0 ? activeVariant.price : item.price ?? 0);
+    const cleanMrp = Number(item.mrp ?? cleanPrice);
     const effectiveSize = selectedSize || (sizeOptions[0] || "Standard");
     const itemSku = String(activeVariant?.sku || item.sku || "").trim();
     const itemImage = item.image || item.gallery?.[0] || (gallery && gallery[0]) || "";
@@ -409,7 +356,11 @@ const ShopProduct = () => {
           image: itemImage,
           color: selectedColor,
           description: item.description || "Special Edition INFINITO merchandise.",
-          rating: ratingStats.average || 4.5,
+          rating: ratingStats.average || 0,
+          sizes: sizeOptions,
+          colors: colorOptions,
+          availableStock: Math.min(item.availableStock ?? Infinity, ...selectedVariants.map(variant => variant.stock)),
+          trackInventory: item.trackInventory,
         },
       })
     );
@@ -467,7 +418,7 @@ const ShopProduct = () => {
       const updated = await fetchProductReviews(product.slug || slug);
       setReviewsData(updated);
     } catch (err) {
-      toast.error("Failed to submit review. Please try again.");
+      toast.error(err.response?.data?.message || err.message || "Failed to submit review. Please try again.");
     } finally {
       setSubmittingReview(false);
     }
@@ -485,6 +436,15 @@ const ShopProduct = () => {
       <div className="w-full min-h-[70vh] bg-white flex flex-col items-center justify-center text-gray-500 font-sans">
         <div className="w-12 h-12 border-4 border-[#DD1215] border-t-transparent rounded-full animate-spin mb-4" />
         <p className="text-sm font-bold uppercase tracking-wider text-gray-700">Loading Product Details...</p>
+      </div>
+    );
+  }
+
+  if (!product && loadError) {
+    return (
+      <div className="w-full min-h-[60vh] bg-white flex flex-col items-center justify-center px-4 text-center" role="alert">
+        <h2 className="text-2xl font-bold mb-2">Product temporarily unavailable</h2>
+        <button onClick={() => setLoadAttempt((attempt) => attempt + 1)} className="px-6 py-2.5 bg-[#DD1215] text-white rounded">Try again</button>
       </div>
     );
   }
@@ -662,12 +622,12 @@ const ShopProduct = () => {
                 )}
               </div>
               <p className="text-xs text-emerald-700 font-semibold mt-1">
-                inclusive of all taxes
+                Taxes calculated at checkout
               </p>
             </div>
 
-            {/* 5. Color Variants (Box Only, text-only, NO images as requested) */}
-            <div className="mt-6">
+            {/* Color selection */}
+            {colorOptions.length > 0 && <div className="mt-6">
               <h4 className="text-xs font-bold uppercase tracking-wider text-gray-700 mb-2.5">
                 Select Color: <span className="text-gray-900 font-extrabold">{selectedColor}</span>
               </h4>
@@ -686,10 +646,10 @@ const ShopProduct = () => {
                   </button>
                 ))}
               </div>
-            </div>
+            </div>}
 
-            {/* 6. Size Selection with Size Chart */}
-            <div className="mt-6">
+            {/* Size selection */}
+            {sizeOptions.length > 0 && <div className="mt-6">
               <div className="flex justify-between items-center mb-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-gray-700">
                   Select Size: <span className="text-gray-900 font-extrabold">({selectedSize})</span>
@@ -719,13 +679,14 @@ const ShopProduct = () => {
                   </button>
                 ))}
               </div>
-            </div>
+            </div>}
 
             {/* 7. Action Buttons (ADD TO BAG & WISHLIST) */}
             <div className="mt-8 flex gap-3">
               <button
                 type="button"
                 onClick={() => handleAddToCart(product)}
+                disabled={outOfStock}
                 className={`flex-1 py-3.5 px-6 font-bold text-xs sm:text-sm tracking-wider uppercase transition cursor-pointer flex items-center justify-center gap-2 rounded shadow-sm ${addedAnim
                     ? "bg-emerald-600 text-white"
                     : "bg-[#DD1215] hover:bg-red-700 text-white"
@@ -737,7 +698,7 @@ const ShopProduct = () => {
                   </>
                 ) : (
                   <>
-                    <ShoppingBag className="w-4 h-4" /> Add to Bag
+                    <ShoppingBag className="w-4 h-4" /> {outOfStock ? "Out of stock" : "Add to Bag"}
                   </>
                 )}
               </button>
@@ -780,16 +741,8 @@ const ShopProduct = () => {
                 {product.description}
               </p>
 
-              {/* Material & Care */}
-              <div className="mt-4 pt-3 border-t border-gray-100">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-900 mb-1">
-                  Material & Care
-                </h4>
-                <p className="text-xs text-gray-600">100% Breathable Cotton | Machine Wash Cold</p>
-              </div>
-
-              {/* Specifications 2-Column Grid */}
-              <div className="mt-5 pt-3 border-t border-gray-100">
+              {/* Specifications */}
+              {specsList.length > 0 && <div className="mt-5 pt-3 border-t border-gray-100">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-gray-900 mb-3">
                   Specifications
                 </h4>
@@ -811,7 +764,7 @@ const ShopProduct = () => {
                     {showMoreSpecs ? "See Less" : "See More"}
                   </button>
                 )}
-              </div>
+              </div>}
 
               {/* Product Code / SKU & Seller */}
               <div className="mt-5 pt-4 border-t border-gray-100 text-xs text-gray-500 space-y-1">
@@ -834,7 +787,7 @@ const ShopProduct = () => {
                 </h2>
                 <ShieldCheck className="w-5 h-5 text-emerald-600" />
               </div>
-              <p className="text-xs text-gray-500 mt-1">Verified Customer Feedback</p>
+              <p className="text-xs text-gray-500 mt-1">Customer Feedback</p>
             </div>
 
             <button
@@ -868,7 +821,7 @@ const ShopProduct = () => {
                     ))}
                   </div>
                   <p className="text-xs text-gray-500 font-medium mt-1">
-                    {ratingStats.total} Verified {ratingStats.total === 1 ? "Buyer" : "Buyers"}
+                    {ratingStats.total} {ratingStats.total === 1 ? "review" : "reviews"}
                   </p>
                 </div>
               </div>
@@ -923,8 +876,8 @@ const ShopProduct = () => {
 
                       <div className="flex items-center justify-between text-[11px] text-gray-500 pt-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-gray-800">{rev.userName || "Verified Buyer"}</span>
-                          {rev.verified !== false && (
+                          <span className="font-semibold text-gray-800">{rev.userName || "Customer"}</span>
+                          {rev.purchaseVerified === true && (
                             <span className="text-emerald-600 font-bold flex items-center gap-0.5">
                               ✓ Verified
                             </span>
@@ -983,7 +936,7 @@ const ShopProduct = () => {
                   fallbackCategoryImages[item.category?.toLowerCase()] ||
                   fallbackImg;
                 const itemPrice = Number(item.price || item.salePrice || item.basePrice || 0);
-                const itemMrp = item.mrp || Math.round(itemPrice * 1.6);
+                const itemMrp = item.mrp ?? itemPrice;
                 const itemDisc = Math.round(((itemMrp - itemPrice) / itemMrp) * 100);
 
                 return (
@@ -1040,7 +993,7 @@ const ShopProduct = () => {
 
                       {/* Myntra-style Rating pill floating on image */}
                       <div className="absolute bottom-2.5 left-2.5 px-2 py-0.5 bg-white/90 backdrop-blur-sm rounded text-[11px] font-bold text-gray-900 flex items-center gap-1 shadow-sm">
-                        <span>{item.rating || 4.2}</span>
+                        <span>{item.rating > 0 ? item.rating : "New"}</span>
                         <Star className="w-2.5 h-2.5 text-emerald-600 fill-emerald-600" />
                       </div>
                     </div>

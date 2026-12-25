@@ -101,7 +101,7 @@ export const getCloudinaryStatus = async () => {
 /**
  * Upload buffer to Cloudinary (or resilient fallback)
  */
-export const uploadToS3 = async (fileBuffer, fileName, contentType) => {
+export const uploadToS3 = async (fileBuffer, fileName, contentType, { requireCloudinary = false } = {}) => {
   const sanitizedName = (fileName || 'image.png').replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
   const ext = path.extname(fileName || '').toLowerCase() || (contentType === 'image/svg+xml' ? '.svg' : '.png');
   const isSvg = ext === '.svg' || contentType === 'image/svg+xml' || (contentType && contentType.includes('svg'));
@@ -116,7 +116,7 @@ export const uploadToS3 = async (fileBuffer, fileName, contentType) => {
         const uploadOptions = {
           folder: 'infinito-comics/shop',
           public_id: publicId,
-          resource_type: isSvg ? 'auto' : 'image',
+          resource_type: requireCloudinary ? 'image' : isSvg ? 'auto' : 'image',
           overwrite: true,
           secure: true,
         };
@@ -129,6 +129,9 @@ export const uploadToS3 = async (fileBuffer, fileName, contentType) => {
               Location: result.secure_url || result.url,
               Key: result.public_id || publicId,
               format: result.format,
+              width: result.width,
+              height: result.height,
+              resourceType: result.resource_type,
               bytes: result.bytes,
             });
           }
@@ -144,10 +147,13 @@ export const uploadToS3 = async (fileBuffer, fileName, contentType) => {
       return uploadResult;
     } catch (cloudErr) {
       console.error('[Cloudinary Upload Error]', cloudErr.message || cloudErr);
+      if (requireCloudinary) throw new Error('Cloudinary image upload failed.');
     }
   } else {
     console.warn('[uploadToS3] Cloudinary not configured in environment. Using Data URI fallback.');
   }
+
+  if (requireCloudinary) throw new Error('Cloudinary image storage is unavailable.');
 
   // 2. Safe Fallback: Base64 Data URI
   // Data URIs are stored directly in MongoDB, so they NEVER get deleted by Render ephemeral disk resets!

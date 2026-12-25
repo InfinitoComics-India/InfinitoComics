@@ -1,7 +1,7 @@
 import express from "express";
 const router = express.Router();
 import * as categoryController from "../controller/category-controller.js";
-import upload from '../middleware/multer.js';
+import upload from '../middleware/shopImageUpload.js';
 import { uploadToS3 } from '../utils/aws.js';
 import { adminauthenticate } from '../middleware/adminauth.js';
 import { checkRole } from "../middleware/roleCheck.js";
@@ -68,37 +68,10 @@ router.post(
         });
       }
 
-      let imageUrl;
-      try {
-        const result = await uploadToS3(req.file.buffer, req.file.originalname, req.file.mimetype);
-        imageUrl = result.Location;
-      } catch (uploadErr) {
-        console.warn("[upload-image] Fallback for category image:", uploadErr.message);
-        imageUrl = `data:${req.file.mimetype || 'image/png'};base64,${req.file.buffer.toString('base64')}`;
-      }
-
-      return res.status(200).json({
-        success: true,
-        message: "Image uploaded successfully",
-        data: {
-          url: imageUrl
-        }
-      });
+      const result = await uploadToS3(req.file.buffer, req.file.originalname, req.file.mimetype, { requireCloudinary: true });
+      return res.status(200).json({ success: true, message: 'Image uploaded successfully', data: { url: result.Location } });
     } catch (error) {
-      console.error("Error uploading category image:", error);
-      if (req.file) {
-        return res.status(200).json({
-          success: true,
-          message: "Image processed via fallback",
-          data: {
-            url: `data:${req.file.mimetype || 'image/png'};base64,${req.file.buffer.toString('base64')}`
-          }
-        });
-      }
-      return res.status(500).json({
-        success: false,
-        message: error.message
-      });
+      return res.status(502).json({ success: false, message: error.message });
     }
   }
 );

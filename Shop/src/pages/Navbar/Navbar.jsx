@@ -5,7 +5,7 @@ import { FiSearch, FiMenu, FiX } from "react-icons/fi";
 import logo from "../../assets/Logo.png";
 import UserIcon from "../../assets/Images/UserIcon.png";
 import { Heart, ShoppingBag, Package } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
   RESEARCH_BASE_URL,
@@ -15,10 +15,8 @@ import {
 import { getWishlist } from "../../services/wishlistService.js";
 
 // ── Search Modal ──────────────────────────────────────────────────
-// The shop lives on its own subdomain, so we don't wire the search API here
-// like the main site does. When the user searches we just bounce them to the
-// main site's search UX (they can dispatch from there).
 const SearchModal = ({ onClose }) => {
+  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const inputRef = useRef(null);
 
@@ -38,7 +36,8 @@ const SearchModal = ({ onClose }) => {
     e.preventDefault();
     const q = query.trim();
     if (!q) return;
-    window.location.href = `${FRONTEND_BASE_URL}/?search=${encodeURIComponent(q)}`;
+    navigate(`/products?search=${encodeURIComponent(q)}`);
+    onClose();
   };
 
   return (
@@ -58,7 +57,7 @@ const SearchModal = ({ onClose }) => {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search characters, comics, blogs…"
+            placeholder="Search products, categories or SKU…"
             className="flex-1 text-base text-gray-800 outline-none placeholder-gray-400"
           />
           {query && (
@@ -80,7 +79,7 @@ const SearchModal = ({ onClose }) => {
         </div>
 
         <div className="px-5 py-8 text-center text-sm text-gray-500">
-          Press Enter to search on the main site.
+          Press Enter to search the shop catalogue.
         </div>
       </form>
     </div>

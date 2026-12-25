@@ -3,11 +3,15 @@ import { createSlice } from "@reduxjs/toolkit";
 // Cart is persisted in localStorage so it survives refreshes and
 // stays consistent across tabs on the same subdomain.
 const CART_KEY = "shop_cart";
+const itemColor = (item) => item.color || item.variant?.color || item.product?.color || "";
+const matchesItem = (item, selection) => item.productId === selection.productId && item.size === selection.size && itemColor(item) === itemColor(selection);
+const maxQuantity = (item) => item.product?.trackInventory === true ? Math.max(0, Number(item.product.availableStock) || 0) : 100;
 
 const loadCart = () => {
   try {
     const raw = localStorage.getItem(CART_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const items = raw ? JSON.parse(raw) : [];
+    return Array.isArray(items) ? items : [];
   } catch {
     return [];
   }
@@ -28,32 +32,35 @@ const cartSlice = createSlice({
   },
   reducers: {
     addToCart: (state, action) => {
-      const { productId, size, quantity = 1, product } = action.payload;
-      const existing = state.items.find(
-        (i) => i.productId === productId && i.size === size
-      );
+      const { quantity = 1 } = action.payload;
+      if (!Number.isSafeInteger(quantity) || quantity < 1) return;
+      const limit = maxQuantity(action.payload);
+      if (limit < 1) return;
+      const existing = state.items.find((i) => matchesItem(i, action.payload));
       if (existing) {
-        existing.quantity += quantity;
+        existing.quantity = Math.min(existing.quantity + quantity, limit);
       } else {
-        state.items.push({ productId, size, quantity, product });
+        const cappedQuantity = Math.min(quantity, limit);
+        if (cappedQuantity > 0) state.items.push({ ...action.payload, quantity: cappedQuantity });
       }
       saveCart(state.items);
     },
     updateQuantity: (state, action) => {
-      const { productId, size, quantity } = action.payload;
-      const item = state.items.find(
-        (i) => i.productId === productId && i.size === size
-      );
-      if (item) {
-        item.quantity = Math.max(1, quantity);
+      const { quantity } = action.payload;
+      const item = state.items.find((i) => matchesItem(i, action.payload));
+      if (item && Number.isSafeInteger(quantity) && quantity >= 1 && quantity <= maxQuantity(item)) {
+        item.quantity = quantity;
         saveCart(state.items);
       }
     },
     removeFromCart: (state, action) => {
-      const { productId, size } = action.payload;
       state.items = state.items.filter(
-        (i) => !(i.productId === productId && i.size === size)
+        (i) => !matchesItem(i, action.payload)
       );
+      saveCart(state.items);
+    },
+    clearCart: (state) => {
+      state.items = [];
       saveCart(state.items);
     },
     setCart: (state, action) => {

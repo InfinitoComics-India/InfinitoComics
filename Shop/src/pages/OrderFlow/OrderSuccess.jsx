@@ -2,16 +2,23 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ChevronLeft, Share2 } from "lucide-react";
 import { toast } from "react-toastify";
-import { getOrderById } from "../../services/orderService";
+import { fetchOrderByIdFromApi } from "../../services/orderService";
 
 const OrderSuccess = () => {
   const navigate = useNavigate();
   const { orderId } = useParams();
   const [order, setOrder] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const ord = getOrderById(orderId);
-    setOrder(ord);
+    let active = true;
+    setLoading(true);
+    setOrder(null);
+    fetchOrderByIdFromApi(orderId)
+      .then(result => { if (active) setOrder(result); })
+      .catch(() => { if (active) setOrder(null); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [orderId]);
 
   const handleShare = () => {
@@ -22,7 +29,11 @@ const OrderSuccess = () => {
     }
   };
 
-  const idText = order?.orderId || (orderId ? `#${orderId}` : "#4721");
+  if (!order) {
+    return <div className="py-24 text-center" role="status">{loading ? "Loading order…" : "Order information is unavailable."}<button className="block mx-auto mt-4 underline" onClick={() => navigate("/orders")}>My orders</button></div>;
+  }
+
+  const idText = order.orderId;
 
   return (
     <div className="bg-white min-h-[85vh] text-black font-sans pb-20">
@@ -68,7 +79,7 @@ const OrderSuccess = () => {
           {/* Action Buttons: View Order Details / Go to Home */}
           <div className="flex flex-col sm:flex-row gap-4 w-full max-w-xl mt-12">
             <button
-              onClick={() => navigate(`/order-details/${order?.id || "4721"}`)}
+              onClick={() => navigate(`/order-details/${order.id || order.orderId}`)}
               className="flex-1 py-3.5 border border-[#DD1215] text-[#DD1215] hover:bg-red-50 font-bold uppercase text-xs md:text-sm tracking-wider transition cursor-pointer text-center"
             >
               View Order Details

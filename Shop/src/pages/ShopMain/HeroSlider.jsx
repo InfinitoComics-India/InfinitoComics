@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { BACKEND_URL } from "../../utils/constants";
 
 const defaultSlides = [
   {
@@ -9,7 +10,7 @@ const defaultSlides = [
     hideText: false,
     heading: "MONTHLY DROP INCOMING",
     highlightText: "MONTHLY DROP",
-    subtext: "Only 500 pieces. Book the exclusive INFINITO merchandise right now.",
+    subtext: "Explore official Infinito merchandise.",
     cta: "Shop Now",
     ctaLink: "https://shop.infinitohq.com/",
     variant: "light",
@@ -22,7 +23,7 @@ const defaultSlides = [
     hideText: false,
     heading: "BECOME ONE OF US BECOME INFINITO",
     highlightText: "ONE OF US",
-    subtext: "Only 500 pieces. Book the exclusive INFINITO merchandise right now.",
+    subtext: "Explore official Infinito merchandise.",
     cta: "Shop Now",
     ctaLink: "https://shop.infinitohq.com/",
     variant: "dark",
@@ -44,7 +45,7 @@ const normalizeSlideList = (rawList) => {
       image: imgVal,
       heading: s.headline || s.title || (idx === 0 ? "MONTHLY DROP INCOMING" : "BECOME ONE OF US BECOME INFINITO"),
       highlightText: s.highlightText || (idx === 0 ? "MONTHLY DROP" : "ONE OF US"),
-      subtext: s.subheading || s.subtext || "Only 500 pieces. Book the exclusive INFINITO merchandise right now.",
+      subtext: s.subheading || s.subtext || "Explore official Infinito merchandise.",
       cta: s.buttonText || s.cta || "Shop Now",
       ctaLink: s.buttonLink || s.ctaLink || "https://shop.infinitohq.com/",
       hideText: false,
@@ -101,10 +102,7 @@ const HeroSlider = () => {
 
       // Fetch from backend API to ensure cross-device and remote synchronization
       try {
-        const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-        const bases = isLocal
-          ? ['http://localhost:5000', 'https://infinitocomics-68cr.onrender.com']
-          : ['https://infinitocomics-68cr.onrender.com', 'http://localhost:5000'];
+        const bases = [BACKEND_URL];
 
         for (const base of bases) {
           try {
@@ -264,7 +262,7 @@ const Slide = ({ slide }) => {
 
           {/* Subtitle */}
           <p className="text-xs sm:text-sm md:text-base font-semibold tracking-wide text-gray-200 uppercase drop-shadow max-w-lg">
-            {slide.subtext || "Only 500 pieces. Book the exclusive INFINITO merchandise right now."}
+            {slide.subtext || "Explore official Infinito merchandise."}
           </p>
 
           {/* Red CTA Button */}

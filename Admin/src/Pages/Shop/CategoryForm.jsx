@@ -154,14 +154,8 @@ const CategoryForm = () => {
           const uploadedData = uploadResponse?.data?.url
             ? uploadResponse.data
             : uploadResponse?.data?.data || uploadResponse?.data || {};
-          if (uploadedData.url) {
-            imageUrl = uploadedData.url;
-          }
-        } catch (uploadErr) {
-          console.warn('Backend category image upload returned error, falling back to local preview Data URI:', uploadErr);
-          if (imagePreview) {
-            imageUrl = imagePreview;
-          }
+          if (!uploadedData.url) throw new Error('Image upload was not confirmed.');
+          imageUrl = uploadedData.url;
         } finally {
           setUploading(false);
         }

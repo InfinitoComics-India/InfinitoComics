@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { 
-  Edit2, X, Check, CreditCard, QrCode, Smartphone, Banknote, ShieldCheck,
-  Tag, Sparkles, ChevronDown, ChevronUp, Ticket, Percent, Gift, CheckCircle2 
+  Edit2, X, Check, Banknote, ShieldCheck, Sparkles
 } from "lucide-react";
 import { toast } from "react-toastify";
 import {
@@ -12,12 +11,11 @@ import {
   createOrder,
   getLoggedInUserName,
 } from "../../services/orderService";
-import { getAvailableCoupons, validateCoupon } from "../../services/couponService";
+import { FRONTEND_BASE_URL } from "../../utils/constants";
 import { removeFromCart, clearCart } from "../../redux/cartSlice";
 
 const Checkout = () => {
   const navigate = useNavigate();
-  const location = useLocation();
   const dispatch = useDispatch();
 
   const [checkoutItems, setCheckoutItems] = useState([]);
@@ -28,7 +26,7 @@ const Checkout = () => {
   const [isEditingAddress, setIsEditingAddress] = useState(false);
   const [addressForm, setAddressForm] = useState({
     name: (address.name && address.name.toLowerCase() !== 'aarav sharma') ? address.name : getLoggedInUserName(),
-    phone: address.phone ? String(address.phone).replace(/\D/g, '').slice(-10) : "9876543210",
+    phone: address.phone ? String(address.phone).replace(/\D/g, '').slice(-10) : "",
     line1: address.line1 || "",
     city: address.city || "",
     state: address.state || "",
@@ -38,13 +36,8 @@ const Checkout = () => {
 
   // Payment view state
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [selectedPayment, setSelectedPayment] = useState("upi");
+  const requestInProgress = useRef(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
-
-  // Coupon & Discount state
-  const [couponCodeInput, setCouponCodeInput] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState(null);
-  const [showCouponList, setShowCouponList] = useState(false);
 
   useEffect(() => {
     try {
@@ -89,76 +82,11 @@ const Checkout = () => {
     }
   })();
 
-  const isUltimateMember = useMemo(() => {
-    return Boolean(
-      authUser?.hasInfinitoUltimate ||
-      authUser?.isUltimateMember ||
-      authUser?.membershipType === "ULTIMATE" ||
-      authUser?.plan === "ULTIMATE" ||
-      localStorage.getItem("is_ultimate_member") === "true"
-    );
-  }, [authUser]);
-
-  // GST (18%)
-  const taxAmount = useMemo(() => {
-    return Number((subtotal * 0.18).toFixed(2));
-  }, [subtotal]);
-
-  // Coupon discount amount
-  const discountAmount = useMemo(() => {
-    if (!appliedCoupon) return 0;
-    if (appliedCoupon.type === "Percentage") {
-      return Number(((subtotal * appliedCoupon.value) / 100).toFixed(2));
-    }
-    return Number(Math.min(appliedCoupon.value, subtotal).toFixed(2));
-  }, [appliedCoupon, subtotal]);
-
-  // Infinito Ultimate Member Automatic Discount (10% on subtotal)
-  const ultimateDiscountAmount = useMemo(() => {
-    if (!isUltimateMember) return 0;
-    return Number((subtotal * 0.10).toFixed(2));
-  }, [isUltimateMember, subtotal]);
-
-  // Total discounts combined
-  const totalDiscountAmount = useMemo(() => {
-    return Number((discountAmount + ultimateDiscountAmount).toFixed(2));
-  }, [discountAmount, ultimateDiscountAmount]);
-
-  // Grand Total to pay
-  const grandTotal = useMemo(() => {
-    return Math.max(0, Number((subtotal + taxAmount - totalDiscountAmount).toFixed(2)));
-  }, [subtotal, taxAmount, totalDiscountAmount]);
-
-  const availableCoupons = useMemo(() => getAvailableCoupons(), []);
-
-  // Handle applying coupon
-  const handleApplyCoupon = (codeToApply) => {
-    const targetCode = String(codeToApply || couponCodeInput).trim().toUpperCase();
-    if (!targetCode) {
-      toast.error("Please enter a coupon code");
-      return;
-    }
-
-    const res = validateCoupon(targetCode, subtotal);
-    if (!res.valid) {
-      toast.error(res.message);
-      return;
-    }
-
-    setAppliedCoupon({
-      ...res.coupon,
-      discountAmount: res.discountAmount,
-    });
-    setCouponCodeInput(res.coupon.code);
-    toast.success(res.message);
-  };
-
-  // Handle removing applied coupon
-  const handleRemoveCoupon = () => {
-    setAppliedCoupon(null);
-    setCouponCodeInput("");
-    toast("Coupon removed");
-  };
+  const isUltimateMember = Boolean(authUser?.hasInfinitoUltimate && new Date(authUser?.infinitoUltimateTo) > new Date());
+  const taxAmount = Math.round(subtotal * 18) / 100;
+  const shipping = subtotal >= 999 || !checkoutItems.length ? 0 : 50;
+  const ultimateDiscountAmount = isUltimateMember ? Math.round(subtotal * 10) / 100 : 0;
+  const grandTotal = Math.round((subtotal + taxAmount + shipping - ultimateDiscountAmount) * 100) / 100;
 
   const handleSaveAddress = (e) => {
     e.preventDefault();
@@ -169,7 +97,7 @@ const Checkout = () => {
       toast.error("Please enter recipient name");
       return;
     }
-    if (cleanPhone.length !== 10) {
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
       toast.error("Please enter a valid 10-digit Indian mobile number");
       return;
     }
@@ -185,7 +113,7 @@ const Checkout = () => {
       toast.error("Please enter state");
       return;
     }
-    if (cleanPin.length !== 6) {
+    if (!/^[1-9]\d{5}$/.test(cleanPin)) {
       toast.error("Please enter a valid 6-digit Indian PIN code");
       return;
     }
@@ -202,57 +130,50 @@ const Checkout = () => {
   };
 
   const handleProceedPayment = () => {
+    if (!authUser || !(localStorage.getItem('authtoken') || localStorage.getItem('token'))) {
+      toast.error('Please sign in before placing an order.');
+      return;
+    }
     if (checkoutItems.length === 0) {
-      toast("No items to checkout");
+      toast.error('No items to checkout');
+      return;
+    }
+    if (!address.name || !address.line1 || !address.city || !address.state || !address.phone || !address.pincode) {
+      setIsEditingAddress(true);
+      toast.error('Please enter your delivery address.');
       return;
     }
     setShowPaymentModal(true);
   };
 
-  const handleSelectPaymentAndProceed = (mode) => {
-    const chosenMode = mode || selectedPayment || "COD";
-    setSelectedPayment(chosenMode);
+  const handleCompletePayment = async () => {
+    if (requestInProgress.current) return;
+    requestInProgress.current = true;
     setIsProcessingPayment(true);
-
-    setTimeout(() => {
-      try {
-        // 1. Create order record
-        const order = createOrder({
-          items: checkoutItems,
-          address,
-          paymentMethod: chosenMode.toUpperCase(),
-          coupon: appliedCoupon,
-          discount: totalDiscountAmount,
-          isUltimateMember,
-          ultimateDiscount: ultimateDiscountAmount,
-        });
-
-        // 2. Remove purchased items from cart
-        if (checkoutMode === "cart") {
-          dispatch(clearCart());
-        } else {
-          checkoutItems.forEach((it) => {
-            dispatch(removeFromCart({ productId: it.productId, size: it.size }));
-          });
-        }
-
-        setIsProcessingPayment(false);
-        setShowPaymentModal(false);
-
-        // 3. Automatically redirect to order complete page
-        const orderIdToUse = order?.id || order?.orderId || "success";
-        navigate(`/order-success/${encodeURIComponent(orderIdToUse)}`);
-      } catch (err) {
-        console.error("Error creating order:", err);
-        setIsProcessingPayment(false);
-        setShowPaymentModal(false);
-        navigate("/order-success");
+    try {
+      const snapshot = JSON.stringify({ customer: authUser?.email, items: checkoutItems, address, grandTotal });
+      let request = JSON.parse(sessionStorage.getItem('shop_checkout_request') || 'null');
+      if (request?.snapshot !== snapshot) {
+        request = { snapshot, requestId: crypto.randomUUID() };
+        sessionStorage.setItem('shop_checkout_request', JSON.stringify(request));
       }
-    }, 600);
-  };
-
-  const handleCompletePayment = () => {
-    handleSelectPaymentAndProceed(selectedPayment || "COD");
+      const order = await createOrder({ items: checkoutItems, address, paymentMethod: 'COD', expectedTotal: grandTotal, requestId: request.requestId });
+      if (checkoutMode === 'cart') {
+        dispatch(clearCart());
+      } else {
+        checkoutItems.forEach(item => dispatch(removeFromCart({ productId: item.productId, size: item.size, color: item.color || item.variant?.color || item.product?.color || "" })));
+      }
+      sessionStorage.removeItem('shop_checkout_request');
+      localStorage.removeItem('checkout_items');
+      localStorage.removeItem('checkout_mode');
+      setShowPaymentModal(false);
+      navigate(`/order-success/${encodeURIComponent(order.id || order.orderId)}`);
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || 'Unable to place your order. Please try again.');
+    } finally {
+      requestInProgress.current = false;
+      setIsProcessingPayment(false);
+    }
   };
 
   return (
@@ -272,7 +193,7 @@ const Checkout = () => {
                   </span>
                 </p>
                 <p className="text-xs text-gray-700 mt-0.5">
-                  10% Automatic Subscriber Discount + Free Priority Express Shipping have been applied to your checkout.
+                  Your 10% subscriber discount has been applied to checkout.
                 </p>
               </div>
             </div>
@@ -292,7 +213,7 @@ const Checkout = () => {
               onClick={() => {
                 setAddressForm({
                   name: (address.name && address.name.toLowerCase() !== 'aarav sharma') ? address.name : getLoggedInUserName(),
-                  phone: address.phone ? String(address.phone).replace(/\D/g, '').slice(-10) : "9876543210",
+                  phone: address.phone ? String(address.phone).replace(/\D/g, '').slice(-10) : "",
                   line1: address.line1 || "",
                   city: address.city || "",
                   state: address.state || "",
@@ -408,30 +329,10 @@ const Checkout = () => {
                   </td>
                 </tr>
 
-                {/* DISCOUNT ROW IF APPLIED */}
-                {appliedCoupon && (
-                  <tr className="border-t border-emerald-200 bg-emerald-50/60">
-                    <td colSpan={4} className="py-2.5 px-4 font-bold text-xs md:text-sm text-emerald-800">
-                      <div className="flex items-center gap-2">
-                        <Tag className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Discount ({appliedCoupon.code})</span>
-                        <span className="text-[10px] bg-emerald-200 text-emerald-900 px-1.5 py-0.5 rounded font-mono">
-                          {appliedCoupon.type === "Percentage" ? `${appliedCoupon.value}% OFF` : `₹${appliedCoupon.value} OFF`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleRemoveCoupon}
-                          className="ml-2 text-xs text-red-600 hover:underline cursor-pointer font-medium"
-                        >
-                          [Remove]
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-black text-sm md:text-base text-emerald-700">
-                      -₹{discountAmount.toFixed(2)}
-                    </td>
-                  </tr>
-                )}
+                <tr className="border-t border-gray-100 bg-gray-50/50">
+                  <td colSpan={4} className="py-2 px-4 font-semibold text-xs md:text-sm text-gray-700">Shipping</td>
+                  <td className="py-2 px-4 text-right font-semibold text-xs md:text-sm">₹{shipping.toFixed(2)}</td>
+                </tr>
 
                 {/* INFINITO ULTIMATE MEMBER DISCOUNT ROW */}
                 {isUltimateMember && ultimateDiscountAmount > 0 && (
@@ -464,139 +365,8 @@ const Checkout = () => {
             </table>
           </div>
 
-          {/* ─── COUPON APPLICATION SECTION ─── */}
-          <div className="mt-6 border border-gray-300 bg-white p-5 md:p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <Ticket className="w-5 h-5 text-[#DD1215]" />
-                <h3 className="font-black uppercase tracking-wider text-sm md:text-base text-black">
-                  Apply Coupon / Promo Code
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCouponList(!showCouponList)}
-                className="flex items-center gap-1 text-xs md:text-sm font-bold text-[#DD1215] hover:underline cursor-pointer"
-              >
-                <span>{showCouponList ? "Hide Available Coupons" : `View Available Offers (${availableCoupons.length})`}</span>
-                {showCouponList ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </button>
-            </div>
-
-            {/* Input & Apply Button */}
-            <div className="flex gap-2.5 max-w-md">
-              <input
-                type="text"
-                value={couponCodeInput}
-                onChange={(e) => setCouponCodeInput(e.target.value.toUpperCase())}
-                placeholder="ENTER COUPON CODE"
-                className="flex-1 border border-gray-300 px-3.5 py-2.5 text-sm font-mono uppercase tracking-wider focus:border-black focus:outline-none"
-              />
-              {appliedCoupon ? (
-                <button
-                  type="button"
-                  onClick={handleRemoveCoupon}
-                  className="px-5 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold text-xs uppercase tracking-wider transition cursor-pointer"
-                >
-                  Remove
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleApplyCoupon()}
-                  className="px-6 py-2.5 bg-black hover:bg-[#DD1215] text-white font-bold text-xs uppercase tracking-wider transition cursor-pointer shadow-sm"
-                >
-                  Apply
-                </button>
-              )}
-            </div>
-
-            {/* Applied Coupon Banner */}
-            {appliedCoupon && (
-              <div className="mt-3 bg-emerald-50 border border-emerald-300 text-emerald-900 p-3 rounded-sm flex items-center justify-between text-xs md:text-sm">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>
-                    <strong>"{appliedCoupon.code}"</strong> applied! You are saving <strong>₹{discountAmount.toFixed(2)}</strong> on this order.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleRemoveCoupon}
-                  className="text-xs text-red-600 hover:underline font-bold ml-3 cursor-pointer shrink-0"
-                >
-                  Remove
-                </button>
-              </div>
-            )}
-
-            {/* Available Coupons Dropdown / List */}
-            {showCouponList && (
-              <div className="mt-5 pt-4 border-t border-gray-200">
-                <p className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-3 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Available Coupons for Your Cart</span>
-                </p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {availableCoupons.map((coupon) => {
-                    const isEligible = subtotal >= (coupon.minPurchase || 0);
-                    const isCurrent = appliedCoupon?.code === coupon.code;
-                    const shortfall = (coupon.minPurchase || 0) - subtotal;
-
-                    return (
-                      <div
-                        key={coupon.code}
-                        className={`p-3.5 border rounded-sm transition ${
-                          isCurrent
-                            ? "border-emerald-500 bg-emerald-50/40 shadow-xs"
-                            : isEligible
-                            ? "border-gray-300 bg-white hover:border-black"
-                            : "border-gray-200 bg-gray-50/60 opacity-80"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-black text-xs md:text-sm border border-dashed border-gray-700 px-2 py-0.5 bg-gray-50 tracking-wider">
-                              {coupon.code}
-                            </span>
-                            {coupon.badge && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.2 bg-red-100 text-[#DD1215] rounded">
-                                {coupon.badge}
-                              </span>
-                            )}
-                          </div>
-                          {isCurrent ? (
-                            <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
-                              <Check className="w-3.5 h-3.5" /> Applied
-                            </span>
-                          ) : isEligible ? (
-                            <button
-                              type="button"
-                              onClick={() => handleApplyCoupon(coupon.code)}
-                              className="px-3 py-1 bg-black hover:bg-[#DD1215] text-white font-bold text-xs uppercase tracking-wider transition cursor-pointer"
-                            >
-                              Apply
-                            </button>
-                          ) : (
-                            <span className="text-[11px] font-semibold text-amber-700">
-                              Add ₹{shortfall.toFixed(0)} more
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs font-bold text-black mt-1">{coupon.title}</p>
-                        <p className="text-[11px] text-gray-600 mt-0.5 leading-snug">{coupon.description}</p>
-                        {coupon.minPurchase > 0 && (
-                          <p className="text-[10px] text-gray-500 mt-1.5">
-                            Min order value: ₹{coupon.minPurchase}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+          <p className="mt-4 text-sm text-gray-600">Coupon codes are temporarily unavailable.</p>
+          {!authUser && <a href={`${FRONTEND_BASE_URL}/login`} className="block mt-3 underline font-semibold">Sign in to place an order</a>}
         </div>
 
         {/* ─── SECTION 3: ACTION BUTTONS (CANCEL / PROCEED PAYMENT - SS2) ─── */}
@@ -775,109 +545,13 @@ const Checkout = () => {
               </button>
             </div>
 
-            <div className="space-y-3 mb-6">
-              {/* Option 1: UPI */}
-              <label
-                onClick={() => !isProcessingPayment && handleSelectPaymentAndProceed("upi")}
-                className={`flex items-center justify-between p-3.5 border cursor-pointer transition ${
-                  selectedPayment === "upi" ? "border-[#DD1215] bg-red-50/50" : "border-gray-200 hover:bg-gray-50"
-                } ${isProcessingPayment ? "opacity-75 pointer-events-none" : ""}`}
-              >
-                <div className="flex items-center gap-3">
-                  <QrCode className="w-5 h-5 text-[#DD1215]" />
-                  <div>
-                    <p className="text-sm font-bold text-black">UPI / QR Code</p>
-                    <p className="text-xs text-gray-500">Google Pay, PhonePe, Paytm</p>
-                  </div>
-                </div>
-                <input
-                  type="radio"
-                  name="pay_mode"
-                  checked={selectedPayment === "upi"}
-                  onChange={() => !isProcessingPayment && handleSelectPaymentAndProceed("upi")}
-                  className="accent-[#DD1215]"
-                />
-              </label>
-
-              {/* Option 2: Card */}
-              <label
-                onClick={() => !isProcessingPayment && handleSelectPaymentAndProceed("card")}
-                className={`flex items-center justify-between p-3.5 border cursor-pointer transition ${
-                  selectedPayment === "card" ? "border-[#DD1215] bg-red-50/50" : "border-gray-200 hover:bg-gray-50"
-                } ${isProcessingPayment ? "opacity-75 pointer-events-none" : ""}`}
-              >
-                <div className="flex items-center gap-3">
-                  <CreditCard className="w-5 h-5 text-[#DD1215]" />
-                  <div>
-                    <p className="text-sm font-bold text-black">Credit / Debit Card</p>
-                    <p className="text-xs text-gray-500">Visa, MasterCard, RuPay</p>
-                  </div>
-                </div>
-                <input
-                  type="radio"
-                  name="pay_mode"
-                  checked={selectedPayment === "card"}
-                  onChange={() => !isProcessingPayment && handleSelectPaymentAndProceed("card")}
-                  className="accent-[#DD1215]"
-                />
-              </label>
-
-              {/* Option 3: NetBanking */}
-              <label
-                onClick={() => !isProcessingPayment && handleSelectPaymentAndProceed("netbanking")}
-                className={`flex items-center justify-between p-3.5 border cursor-pointer transition ${
-                  selectedPayment === "netbanking" ? "border-[#DD1215] bg-red-50/50" : "border-gray-200 hover:bg-gray-50"
-                } ${isProcessingPayment ? "opacity-75 pointer-events-none" : ""}`}
-              >
-                <div className="flex items-center gap-3">
-                  <Smartphone className="w-5 h-5 text-[#DD1215]" />
-                  <div>
-                    <p className="text-sm font-bold text-black">Net Banking</p>
-                    <p className="text-xs text-gray-500">HDFC, SBI, ICICI, Axis</p>
-                  </div>
-                </div>
-                <input
-                  type="radio"
-                  name="pay_mode"
-                  checked={selectedPayment === "netbanking"}
-                  onChange={() => !isProcessingPayment && handleSelectPaymentAndProceed("netbanking")}
-                  className="accent-[#DD1215]"
-                />
-              </label>
-
-              {/* Option 4: COD */}
-              <label
-                onClick={() => !isProcessingPayment && handleSelectPaymentAndProceed("cod")}
-                className={`flex items-center justify-between p-3.5 border cursor-pointer transition ${
-                  selectedPayment === "cod" ? "border-[#DD1215] bg-red-50/50" : "border-gray-200 hover:bg-gray-50"
-                } ${isProcessingPayment ? "opacity-75 pointer-events-none" : ""}`}
-              >
-                <div className="flex items-center gap-3">
-                  <Banknote className="w-5 h-5 text-[#DD1215]" />
-                  <div>
-                    <p className="text-sm font-bold text-black">Cash on Delivery (COD)</p>
-                    <p className="text-xs text-gray-500">Pay when order arrives</p>
-                  </div>
-                </div>
-                <input
-                  type="radio"
-                  name="pay_mode"
-                  checked={selectedPayment === "cod"}
-                  onChange={() => !isProcessingPayment && handleSelectPaymentAndProceed("cod")}
-                  className="accent-[#DD1215]"
-                />
-              </label>
-            </div>
-
-            {appliedCoupon && (
-              <div className="mb-4 bg-emerald-50 border border-emerald-200 rounded p-2.5 flex items-center justify-between text-xs text-emerald-800">
-                <span className="font-semibold flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Coupon "{appliedCoupon.code}" applied</span>
-                </span>
-                <span className="font-bold text-emerald-700">-₹{discountAmount.toFixed(2)}</span>
+            <div className="mb-6 p-4 border border-[#DD1215] bg-red-50/50">
+              <div className="flex items-center gap-3">
+                <Banknote className="w-5 h-5 text-[#DD1215]" />
+                <div><p className="font-bold">Cash on Delivery (COD)</p><p className="text-sm text-gray-600">Pay when your order arrives.</p></div>
               </div>
-            )}
+              <p className="mt-3 text-xs text-gray-600">Online payments are temporarily unavailable.</p>
+            </div>
 
             <button
               onClick={handleCompletePayment}
@@ -885,9 +559,9 @@ const Checkout = () => {
               className="w-full py-4 bg-[#DD1215] hover:bg-red-700 text-white font-black uppercase text-sm tracking-wider transition cursor-pointer shadow-md flex items-center justify-center gap-2"
             >
               {isProcessingPayment ? (
-                <span>Processing Payment...</span>
+                <span>Placing order…</span>
               ) : (
-                <span>Pay ₹{grandTotal.toFixed(2)}</span>
+                <span>Place order · ₹{grandTotal.toFixed(2)}</span>
               )}
             </button>
 

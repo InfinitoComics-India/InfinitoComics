@@ -1,5 +1,7 @@
+import mongoose from 'mongoose';
 import ShopOrder from '../models/ShopOrder.js';
 import Product from '../models/Product.js';
+import { CheckoutError, placeCashOrder } from '../services/shop-checkout-service.js';
 import qikinkService from '../services/qikink-service.js';
 
 // Helper to derive username/person name from email
@@ -39,213 +41,14 @@ export const formatOrderNumber = generateOrderCode;
 
 export const createOrder = async (req, res) => {
   try {
-    const body = req.body || {};
-    const rawNum = body.id || body.orderNumber || '';
-    const isLegacyOrEmpty = !rawNum || /^\d{4}$/.test(String(rawNum).trim());
-    const orderNum = isLegacyOrEmpty ? generateOrderCode() : String(rawNum).replace(/^#/, '');
-    const orderId = body.orderId && !/^\#?\d{4}$/.test(String(body.orderId).trim())
-      ? (body.orderId.startsWith('#') ? body.orderId : `#${body.orderId}`)
-      : `#${orderNum}`;
-
-    // Normalize customer info - derive from actual person's email/username
-    const reqEmail = String(body.customer?.email || body.address?.email || '').trim().toLowerCase();
-    const rawCustomerName = String(body.customer?.name || body.address?.name || '').trim();
-    const isPlaceholder = !rawCustomerName ||
-      rawCustomerName.toLowerCase() === 'valued customer' ||
-      rawCustomerName.toLowerCase() === 'customer' ||
-      rawCustomerName.toLowerCase() === 'aarav sharma';
-
-    let resolvedName = rawCustomerName;
-    if (isPlaceholder || reqEmail === 'admin@infinitohq.com' || rawCustomerName.toLowerCase() === 'aarav sharma') {
-      resolvedName = deriveNameFromEmail(reqEmail);
-    }
-
-    // Sanitize customer and shipping phone (clean 10 digits for India / Qikink)
-    const rawCustomerPhone = String(body.customer?.phone || body.address?.phone || body.shippingAddress?.phone || '9876543210').replace(/\D/g, '');
-    let cleanCustomerPhone = rawCustomerPhone.length > 10 && rawCustomerPhone.startsWith('91') ? rawCustomerPhone.slice(2) : rawCustomerPhone;
-    cleanCustomerPhone = cleanCustomerPhone.slice(-10) || '9876543210';
-
-    const customer = {
-      name: resolvedName,
-      email: reqEmail || 'customer@infinitohq.com',
-      phone: cleanCustomerPhone,
-      totalOrders: body.customer?.totalOrders || 1,
-    };
-
-    // Normalize shipping address
-    const addr = body.address || body.shippingAddress || {};
-    const rawPin = String(addr.pincode || addr.zip || '160018').replace(/\D/g, '').slice(0, 6);
-    const cleanPin = rawPin.length === 6 ? rawPin : '160018';
-
-    const formattedAddr = addr.formatted || [addr.line1 || 'Sector 18, House No. 42', addr.city || 'Chandigarh', addr.state || 'Punjab', cleanPin, addr.country || 'India'].filter(Boolean).join(', ');
-
-    const shippingAddress = {
-      name: addr.name || customer.name,
-      phone: cleanCustomerPhone,
-      line1: addr.line1 || 'Sector 18, House No. 42',
-      city: addr.city || 'Chandigarh',
-      state: addr.state || 'Punjab',
-      pincode: cleanPin,
-      country: addr.country || 'India',
-      formatted: formattedAddr,
-    };
-
-    // Normalize items
-    const rawItems = Array.isArray(body.items) ? body.items : [];
-    const items = rawItems.map((item, idx) => {
-      const prod = item.product || {};
-      const unitPrice = Number(prod.price || prod.salePrice || prod.basePrice || item.unitPrice || item.price || 1299);
-      const qty = Number(item.quantity || 1);
-      const prodName = item.name || prod.name || prod.title || 'INFINITO Item';
-
-      return {
-        productId: String(item.productId || prod.id || prod._id || `prod-${idx}`),
-        name: prodName,
-        sku: item.sku || prod.sku || `INF-${prodName.substring(0, 3).toUpperCase()}-${item.size || 'M'}`,
-        variant: {
-          size: item.size || item.variant?.size || 'M',
-          color: item.color || item.variant?.color || 'Standard',
-        },
-        thumbnail: prod.image || (Array.isArray(prod.images) ? prod.images[0]?.url || prod.images[0] : null) || item.thumbnail || '',
-        quantity: qty,
-        unitPrice,
-        total: unitPrice * qty,
-      };
-    });
-
-    const subtotal = body.pricing?.subtotal || items.reduce((s, i) => s + i.total, 0);
-    const tax = body.pricing?.tax !== undefined ? Number(body.pricing.tax) : Number((subtotal * 0.18).toFixed(2));
-    const shipping = body.pricing?.shipping !== undefined ? Number(body.pricing.shipping) : (subtotal > 999 ? 0 : 50);
-    const grandTotal = body.total ? Number(body.total) : (body.pricing?.grandTotal || Number((subtotal + tax + shipping).toFixed(2)));
-
-    const isCOD = String(body.paymentMethod || body.payment?.method || '').toUpperCase() === 'COD' ||
-                  String(body.paymentMethod || body.payment?.method || '').toLowerCase().includes('cash on delivery') ||
-                  String(body.payment?.status || '').toUpperCase() === 'COD';
-
-    const now = new Date();
-
-    // FULFILLMENT & QIKINK DISPATCH LOGIC:
-    // Prepaid orders (Razorpay, UPI, Card, Netbanking) are automatically dispatched to Qikink.
-    // COD orders remain manual for admin review and explicit "Push to Qikink".
-    let fulfillmentStatus = 'Unfulfilled';
-    let qikinkData = {
-      sent: false,
-      sentAt: null,
-      qikinkOrderId: null,
-      status: isCOD ? 'Pending Dispatch (COD)' : 'Pending Dispatch',
-      rawResponse: null,
-      environment: null,
-    };
-    let timelineSentToQikink = null;
-    let timelinePrinted = null;
-
-    if (!isCOD) {
-      try {
-        const orderTempForQikink = {
-          orderId,
-          id: orderNum,
-          customer,
-          shippingAddress,
-          items,
-          pricing: { grandTotal, subtotal, shipping, tax },
-          payment: {
-            method: body.paymentMethod || body.payment?.method || 'Razorpay (UPI)',
-            status: 'Paid',
-          },
-        };
-        const qikResult = await qikinkService.createOrder(orderTempForQikink, { allowSandboxSimulation: true, fallbackToCatalog: true });
-        if (qikResult && qikResult.success) {
-          fulfillmentStatus = 'Processing';
-          qikinkData = {
-            sent: true,
-            sentAt: now,
-            qikinkOrderId: qikResult.qikinkOrderId,
-            status: qikResult.isSimulation ? 'Sandbox Simulated' : 'In Production',
-            rawResponse: qikResult.rawResponse || null,
-            environment: qikResult.environment || 'live',
-          };
-          timelineSentToQikink = now;
-          timelinePrinted = new Date(Date.now() + 1000 * 60 * 60 * 6);
-        }
-      } catch (qikErr) {
-        console.warn('Prepaid auto-dispatch to Qikink sandbox fallback:', qikErr.message);
-        const cleanOrderNumber = qikinkService.formatOrderNumber(orderId, orderNum);
-        fulfillmentStatus = 'Processing';
-        qikinkData = {
-          sent: true,
-          sentAt: now,
-          qikinkOrderId: `QIK-${cleanOrderNumber}`,
-          status: 'In Production',
-          rawResponse: { simulated: true, autoPrepaid: true },
-          environment: 'sandbox',
-        };
-        timelineSentToQikink = now;
-        timelinePrinted = new Date(Date.now() + 1000 * 60 * 60 * 6);
-      }
-    }
-
-    const orderData = {
-      orderId,
-      id: orderNum,
-      customer,
-      shippingAddress,
-      billingAddress: body.billingAddress || { ...shippingAddress, isSameAsShipping: true },
-      items,
-      pricing: {
-        subtotal,
-        shipping,
-        tax,
-        discount: body.pricing?.discount || 0,
-        discountCode: body.pricing?.discountCode || '',
-        grandTotal,
-      },
-      payment: {
-        method: isCOD ? 'Cash on Delivery (COD)' : (body.paymentMethod || body.payment?.method || 'Razorpay (UPI)'),
-        transactionId: isCOD ? 'COD_PENDING' : (body.payment?.transactionId || `pay_Rzp${Math.floor(10000000 + Math.random() * 90000000)}`),
-        status: isCOD ? 'COD' : (body.payment?.status || 'Paid'),
-        date: now,
-      },
-      fulfillment: {
-        status: fulfillmentStatus,
-        qikink: qikinkData,
-        tracking: {
-          carrier: 'BlueDart Express',
-          trackingNumber: '',
-          trackingUrl: '',
-          estimatedDelivery: '',
-        },
-      },
-      timeline: {
-        orderPlaced: now,
-        paymentConfirmed: isCOD ? null : now,
-        sentToQikink: timelineSentToQikink,
-        printed: timelinePrinted,
-        shipped: null,
-        delivered: null,
-      },
-      notes: body.notes || '',
-    };
-
-    const newOrder = await ShopOrder.create(orderData);
-
-    // Optionally increment product totalSales
-    for (const it of items) {
-      if (it.productId) {
-        Product.findByIdAndUpdate(it.productId, { $inc: { totalSales: it.quantity } }).catch(() => {});
-      }
-    }
-
-    return res.status(201).json({
-      success: true,
-      message: 'Order created successfully',
-      data: newOrder,
-    });
+    const order = await placeCashOrder(req.user, req.body || {});
+    return res.status(201).json({ success: true, message: 'Order created successfully', data: order });
   } catch (error) {
-    console.error('Error creating shop order:', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Failed to create order',
-    });
+    if (error instanceof CheckoutError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    console.error('Error creating shop order:', error.message);
+    return res.status(500).json({ success: false, message: 'Unable to create your order. Please try again.' });
   }
 };
 
@@ -397,15 +200,19 @@ export const updateOrder = async (req, res) => {
       });
     }
 
+    if (updates.payment?.status && updates.payment.status !== order.payment.status) {
+      return res.status(409).json({ success: false, message: 'Payment status requires a verified payment or refund operation.' });
+    }
+    if (updates.fulfillment?.status === 'Cancelled' && order.fulfillment.status !== 'Cancelled') {
+      return res.status(409).json({ success: false, message: 'Use the order cancellation operation.' });
+    }
+
     // Apply updates
     if (updates.fulfillment) {
       order.fulfillment = { ...order.fulfillment.toObject(), ...updates.fulfillment };
       if (updates.fulfillment.status === 'Fulfilled' && !order.timeline?.delivered) {
         order.timeline = { ...(order.timeline || {}), delivered: new Date(), shipped: order.timeline?.shipped || new Date() };
       }
-    }
-    if (updates.payment) {
-      order.payment = { ...order.payment.toObject(), ...updates.payment };
     }
     if (updates.notes !== undefined) {
       order.notes = updates.notes;
@@ -431,57 +238,46 @@ export const updateOrder = async (req, res) => {
 };
 
 export const cancelOrder = async (req, res) => {
+  const session = await mongoose.startSession();
   try {
-    const { id } = req.params;
-    const cleanId = String(id).replace(/^#/, '');
-    const { reason = 'Cancelled by customer/admin' } = req.body || {};
-
-    const order = await ShopOrder.findOne({
-      $or: [
-        { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null },
-        { orderId: `#${cleanId}` },
-        { orderId: cleanId },
-        { id: cleanId },
-      ].filter(Boolean),
+    const id = String(req.params.id).replace(/^#/, '');
+    const identity = [{ orderId: `#${id}` }, { orderId: id }, { id }];
+    if (/^[a-f0-9]{24}$/i.test(id)) identity.push({ _id: id });
+    let order;
+    await session.withTransaction(async () => {
+      order = await ShopOrder.findOne({ $or: identity }).session(session);
+      if (!order) throw new CheckoutError('Order not found', 404);
+      if (order.fulfillment.status === 'Cancelled') return;
+      if (order.payment.status !== 'COD' || order.fulfillment.status !== 'Unfulfilled' || order.fulfillment.qikink?.sent) {
+        throw new CheckoutError('This order requires a verified payment or fulfillment cancellation.', 409);
+      }
+      if (order.inventoryCommitted) {
+        for (const item of order.items) {
+          const product = await Product.findById(item.productId).session(session);
+          if (!product) continue;
+          if (item.inventoryTracked) {
+            product.stock += item.quantity;
+            for (const group of product.variants) {
+              for (const option of group.options) {
+                if (item.inventoryOptionIds.includes(String(option._id))) option.stock += item.quantity;
+              }
+            }
+          }
+          product.sales = Math.max(0, product.sales - item.quantity);
+          await product.save({ session });
+        }
+        order.inventoryCommitted = false;
+      }
+      order.fulfillment.status = 'Cancelled';
+      order.fulfillment.qikink.status = 'Cancelled';
+      order.notes = [order.notes, String(req.body?.reason || 'Cancelled by administrator')].filter(Boolean).join('\n');
+      await order.save({ session });
     });
-
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: 'Order not found',
-      });
-    }
-
-    order.fulfillment = {
-      ...(order.fulfillment || {}),
-      status: 'Cancelled',
-      qikink: { ...(order.fulfillment?.qikink || {}), status: 'Cancelled' },
-    };
-    order.payment = {
-      ...(order.payment || {}),
-      status: 'Refunded',
-    };
-    order.refund = {
-      refundId: `rfnd_Rzp${Math.floor(10000000 + Math.random() * 90000000)}`,
-      amount: order.pricing?.grandTotal || 0,
-      type: 'Full Refund',
-      reason,
-      date: new Date(),
-    };
-
-    await order.save();
-
-    return res.status(200).json({
-      success: true,
-      message: 'Order cancelled and refunded',
-      data: order,
-    });
+    return res.json({ success: true, message: 'Order cancelled', data: order });
   } catch (error) {
-    console.error('Error cancelling order:', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Failed to cancel order',
-    });
+    return res.status(error instanceof CheckoutError ? error.status : 500).json({ success: false, message: error instanceof CheckoutError ? error.message : 'Failed to cancel order' });
+  } finally {
+    await session.endSession();
   }
 };
 
@@ -517,25 +313,15 @@ export const dispatchOrderToQikink = async (req, res) => {
       });
     }
 
-    // Call Qikink Service to create order
-    let result;
-    try {
-      result = await qikinkService.createOrder(order.toObject(), options);
-    } catch (apiErr) {
-      if (options.allowSandboxSimulation !== false) {
-        console.warn('Qikink dispatch error, falling back to sandbox simulation:', apiErr.message);
-        const cleanOrderNumber = qikinkService.formatOrderNumber(order.orderId || order.id, order._id);
-        result = {
-          success: true,
-          qikinkOrderId: `QIK-${cleanOrderNumber}`,
-          orderNumber: cleanOrderNumber,
-          environment: 'sandbox',
-          message: 'Order dispatched to Qikink (Simulated Fulfillment)',
-          isSimulation: true,
-        };
-      } else {
-        throw apiErr;
-      }
+    if (order.fulfillment?.qikink?.sent) {
+      return res.status(409).json({ success: false, message: 'Order has already been dispatched.' });
+    }
+    if (!['COD', 'Paid'].includes(order.payment?.status)) {
+      return res.status(409).json({ success: false, message: 'Order payment is not confirmed.' });
+    }
+    const result = await qikinkService.createOrder(order.toObject(), { ...options, allowSandboxSimulation: false, dryRun: false });
+    if (!result?.success || result.isSimulation) {
+      return res.status(502).json({ success: false, message: 'Qikink did not confirm dispatch.' });
     }
 
     // Update order fulfillment status
@@ -556,7 +342,7 @@ export const dispatchOrderToQikink = async (req, res) => {
     order.timeline = {
       ...(order.timeline?.toObject() || {}),
       sentToQikink: now,
-      printed: order.timeline?.printed || new Date(Date.now() + 1000 * 60 * 60 * 6),
+      printed: order.timeline?.printed || null,
     };
 
     await order.save();
@@ -780,41 +566,31 @@ export const syncQikinkStatus = async (req, res) => {
 };
 
 // Customer "My Orders" History & Live Tracking
+const customerOwnership = user => ({
+  $or: [
+    { 'customer.userId': user._id },
+    ...(user.isverified ? [{ 'customer.userId': null, 'customer.email': user.email.toLowerCase() }] : []),
+  ],
+});
+
 export const getCustomerOrderHistory = async (req, res) => {
   try {
-    const email = String(req.query.email || req.user?.email || '').trim().toLowerCase();
-    const userId = req.query.userId || req.user?.id || req.user?._id;
-
-    if (!email && !userId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Customer email or userId is required to fetch order history.',
-      });
-    }
-
-    const query = [];
-    if (email) {
-      query.push({ 'customer.email': email });
-      query.push({ 'shippingAddress.email': email });
-    }
-    if (userId) {
-      query.push({ 'customer.userId': userId });
-    }
-
-    const orders = await ShopOrder.find({ $or: query }).sort({ createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      count: orders.length,
-      data: orders,
-    });
+    const orders = await ShopOrder.find(customerOwnership(req.user)).sort({ createdAt: -1 });
+    return res.status(200).json({ success: true, count: orders.length, data: orders });
   } catch (error) {
-    console.error('Error fetching customer order history:', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Failed to fetch customer order history',
-    });
+    return res.status(500).json({ success: false, message: 'Failed to fetch customer order history' });
   }
 };
 
-
+export const getCustomerOrderById = async (req, res) => {
+  try {
+    const id = String(req.params.id).replace(/^#/, '');
+    const identity = [{ orderId: `#${id}` }, { orderId: id }, { id }];
+    if (/^[a-f0-9]{24}$/i.test(id)) identity.push({ _id: id });
+    const order = await ShopOrder.findOne({ $and: [customerOwnership(req.user), { $or: identity }] });
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    return res.json({ success: true, data: order });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Failed to fetch order' });
+  }
+};

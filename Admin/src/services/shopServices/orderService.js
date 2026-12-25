@@ -581,15 +581,6 @@ export const broadcastOrdersToBridge = (ordersList) => {
   });
 };
 
-// Self-initialize bridge in browser
-if (typeof window !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initCrossTabBridge);
-  } else {
-    setTimeout(initCrossTabBridge, 100);
-  }
-}
-
 // Helper to resolve specific item names avoiding generic 'INFINITO Item' or 'INFINITO Merch'
 export const resolveSpecificItemName = (item) => {
   if (!item) return 'Special Edition Crimson Red T-Shirt';
@@ -886,327 +877,55 @@ export const normalizeCustomerOrder = (raw) => {
   };
 };
 
-// Retrieve all stored orders, syncing with live backend and cross-app storage (no static seed orders)
+const orderRequest = (timeout = 10000) => {
+  const token = localStorage.getItem('authToken');
+  if (!token) throw new Error('Please sign in as a shop administrator.');
+  return { timeout, headers: { Authorization: `Bearer ${token}` } };
+};
+
+const orderPath = id => `${BACKEND_URL}/shop/orders/${encodeURIComponent(String(id).replace(/^#/, '').trim())}`;
+
 export const getAllOrders = async () => {
-  try {
-    initCrossTabBridge();
-
-    let backendOrders = [];
-    // 1. Try primary backend
-    try {
-      const res = await axios.get(`${BACKEND_URL}/shop/orders?limit=200`, { timeout: 3500 });
-      if (res.data?.success && Array.isArray(res.data?.data)) {
-        backendOrders = res.data.data;
-      }
-    } catch {
-      // 2. Try local dev backend on port 5000 if primary is unreachable or 404
-      try {
-        const localRes = await axios.get(`http://localhost:5000/shop/orders?limit=200`, { timeout: 2000 });
-        if (localRes.data?.success && Array.isArray(localRes.data?.data)) {
-          backendOrders = localRes.data.data;
-        }
-      } catch {}
-    }
-
-    const raw = localStorage.getItem(ORDERS_STORAGE_KEY);
-    let localOrders = [];
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          localOrders = parsed;
-        }
-      } catch {}
-    }
-
-    const orderMap = new Map();
-
-    // 1. Local customer orders (purge fake seeds)
-    for (const ord of localOrders) {
-      if (!isRealOrder(ord)) continue;
-      const norm = normalizeCustomerOrder(ord);
-      if (norm && isRealOrder(norm)) {
-        const key = String(norm.id || norm.orderId).replace(/^#/, '').trim();
-        if (key) orderMap.set(key, norm);
-      }
-    }
-
-    // 2. Database orders (authoritative live truth)
-    for (const ord of backendOrders) {
-      if (!isRealOrder(ord)) continue;
-      const norm = normalizeCustomerOrder(ord);
-      if (norm && isRealOrder(norm)) {
-        const key = String(norm.id || norm.orderId).replace(/^#/, '').trim();
-        if (key) orderMap.set(key, norm);
-      }
-    }
-
-    const merged = Array.from(orderMap.values()).filter(isRealOrder);
-    merged.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-
-    try {
-      localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(merged));
-    } catch {}
-
-    return merged;
-  } catch (error) {
-    console.error('Failed to get all orders:', error);
-    return [];
-  }
+  const response = await axios.get(`${BACKEND_URL}/shop/orders?limit=200`, orderRequest());
+  if (!response.data?.success || !Array.isArray(response.data.data)) throw new Error('Unable to load orders.');
+  return response.data.data.map(normalizeCustomerOrder).filter(Boolean);
 };
 
-// Get single order by ID
-export const getOrderById = async (idOrHash) => {
-  const clean = String(idOrHash || '').replace(/^#/, '').trim();
-
-  // Try backend lookup
-  try {
-    const res = await axios.get(`${BACKEND_URL}/shop/orders/${clean}`, { timeout: 3000 });
-    if (res.data?.success && res.data?.data) {
-      return normalizeCustomerOrder(res.data.data);
-    }
-  } catch {}
-
-  const all = await getAllOrders();
-  const found = all.find(o => String(o.id) === clean || String(o.orderId) === `#${clean}`);
-  return found || all[0] || null;
+export const getOrderById = async id => {
+  const { data } = await axios.get(orderPath(id), orderRequest());
+  return data?.success ? normalizeCustomerOrder(data.data) : null;
 };
 
-// Update order with custom changes and persist across both backend and local cache
-export const updateOrder = async (orderId, updates) => {
-  const clean = String(orderId || '').replace(/^#/, '').trim();
-  const all = await getAllOrders();
-  const index = all.findIndex(o => String(o.id) === clean || String(o.orderId) === `#${clean}`);
-  
-  let updated;
-  if (index === -1) {
-    updated = normalizeCustomerOrder(updates) || updates;
-    all.unshift(updated);
-  } else {
-    updated = {
-      ...all[index],
-      ...updates,
-      fulfillment: {
-        ...all[index].fulfillment,
-        ...(updates.fulfillment || {}),
-        qikink: {
-          ...(all[index].fulfillment?.qikink || {}),
-          ...(updates.fulfillment?.qikink || {}),
-        },
-      },
-      timeline: {
-        ...all[index].timeline,
-        ...(updates.timeline || {}),
-      },
-      payment: {
-        ...all[index].payment,
-        ...(updates.payment || {}),
-      },
-    };
-    all[index] = updated;
-  }
-
-  try {
-    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(all));
-  } catch {}
-
-  // Sync with backend API (Render + local 5000 fallback)
-  try {
-    axios.patch(`${BACKEND_URL}/shop/orders/${clean}`, updates, { timeout: 3500 }).catch(() => {});
-    axios.patch(`http://localhost:5000/shop/orders/${clean}`, updates, { timeout: 2000 }).catch(() => {});
-  } catch {}
-
-  // Broadcast to all connected app bridges
-  broadcastOrdersToBridge(all);
-
-  window.dispatchEvent(new Event('storage'));
-  window.dispatchEvent(new CustomEvent('infinito_orders_updated', { detail: updated }));
-
-  return updated;
+export const updateOrder = async (id, updates) => {
+  const { data } = await axios.patch(orderPath(id), updates, orderRequest());
+  if (!data?.success || !data.data) throw new Error('Order update was not confirmed.');
+  return normalizeCustomerOrder(data.data);
 };
 
-// KEY FEATURE: Send Order to Qikink Fulfillment API
-export const sendOrderToQikink = async (orderId, options = {}) => {
-  const clean = String(orderId || '').replace(/^#/, '').trim();
-  const order = await getOrderById(orderId);
-  if (!order) throw new Error('Order not found');
-
-  let backendSuccess = false;
-  let backendData = null;
-
-  // 1. Try sending to live backend endpoint
-  try {
-    const res = await axios.post(`${BACKEND_URL}/shop/orders/${clean}/dispatch-qikink`, options, { timeout: 12000 });
-    if (res.data?.success && res.data?.data) {
-      backendSuccess = true;
-      backendData = res.data.data;
-    }
-  } catch (err) {
-    // 2. Try local dev backend port 5000 fallback if primary backend fails
-    try {
-      const localRes = await axios.post(`http://localhost:5000/shop/orders/${clean}/dispatch-qikink`, options, { timeout: 10000 });
-      if (localRes.data?.success && localRes.data?.data) {
-        backendSuccess = true;
-        backendData = localRes.data.data;
-      }
-    } catch {}
-
-    if (!backendSuccess) {
-      if (options.allowSandboxSimulation !== false) {
-        const cleanNum = clean.replace(/[^a-zA-Z0-9]/g, '');
-        const simulatedData = {
-          ...order,
-          fulfillment: {
-            ...(order.fulfillment || {}),
-            status: 'Processing',
-            qikink: {
-              sent: true,
-              sentAt: new Date().toISOString(),
-              qikinkOrderId: `QIK-${cleanNum.slice(0, 15)}`,
-              status: 'Sandbox Simulated',
-              environment: 'sandbox',
-            },
-          },
-          timeline: {
-            ...(order.timeline || {}),
-            sentToQikink: new Date().toISOString(),
-            printed: new Date(Date.now() + 1000 * 60 * 60 * 6).toISOString(),
-          },
-        };
-        const normalized = normalizeCustomerOrder(simulatedData);
-        await updateOrder(orderId, normalized);
-        return normalized;
-      }
-      const errMsg = err.response?.data?.message || err.response?.data?.error || err.message || 'Failed to transmit order to Qikink';
-      throw new Error(errMsg);
-    }
-  }
-
-  if (backendSuccess && backendData) {
-    const normalized = normalizeCustomerOrder(backendData);
-    await updateOrder(orderId, normalized);
-    return normalized;
-  }
-
-  throw new Error('Could not establish connection to Qikink fulfillment API. Please verify backend service.');
+export const sendOrderToQikink = async (id, options = {}) => {
+  const { data } = await axios.post(`${orderPath(id)}/dispatch-qikink`, { ...options, allowSandboxSimulation: false }, orderRequest(15000));
+  if (!data?.success || !data.data) throw new Error('Dispatch was not confirmed.');
+  return normalizeCustomerOrder(data.data);
 };
 
-// Sync live order status, courier provider, and tracking from Qikink API
-export const syncOrderWithQikink = async (orderId) => {
-  const clean = String(orderId || '').replace(/^#/, '').trim();
-  let updatedOrder = null;
-
-  try {
-    const res = await axios.post(`${BACKEND_URL}/shop/orders/${clean}/sync-qikink`, {}, { timeout: 12000 });
-    if (res.data?.success && res.data?.data) {
-      updatedOrder = res.data.data;
-    }
-  } catch (err) {
-    try {
-      const localRes = await axios.post(`http://localhost:5000/shop/orders/${clean}/sync-qikink`, {}, { timeout: 8000 });
-      if (localRes.data?.success && localRes.data?.data) {
-        updatedOrder = localRes.data.data;
-      }
-    } catch {}
-    if (!updatedOrder) {
-      throw new Error(err.response?.data?.message || err.message || 'Failed to sync status from Qikink');
-    }
-  }
-
-  if (updatedOrder) {
-    const normalized = normalizeCustomerOrder(updatedOrder);
-    await updateOrder(orderId, normalized);
-    return normalized;
-  }
+export const syncOrderWithQikink = async id => {
+  const { data } = await axios.post(`${orderPath(id)}/sync-qikink`, {}, orderRequest(15000));
+  if (!data?.success || !data.data) throw new Error('Status synchronization was not confirmed.');
+  return normalizeCustomerOrder(data.data);
 };
 
-// Test Qikink API Credentials and Connectivity
 export const testQikinkConnection = async () => {
   try {
-    const res = await axios.get(`${BACKEND_URL}/shop/orders/qikink/test-connection`, { timeout: 8000 });
-    return res.data;
-  } catch (err) {
-    try {
-      const localRes = await axios.get(`http://localhost:5000/shop/orders/qikink/test-connection`, { timeout: 5000 });
-      return localRes.data;
-    } catch {
-      return { success: false, message: err.response?.data?.message || err.message };
-    }
+    const { data } = await axios.get(`${BACKEND_URL}/shop/orders/qikink/test-connection`, orderRequest());
+    return data;
+  } catch (error) {
+    return { success: false, message: error.response?.data?.message || error.message };
   }
 };
 
 // Simulate incoming Qikink Webhook for tracking and delivery testing
-export const triggerQikinkWebhookSimulation = async (payload) => {
-  let backendSuccess = false;
-  let backendData = null;
-
-  try {
-    const res = await axios.post(`${BACKEND_URL}/shop/orders/qikink-webhook`, payload, { timeout: 8000 });
-    if (res.data?.success) {
-      backendSuccess = true;
-      backendData = res.data.data;
-    }
-  } catch (err) {
-    try {
-      const localRes = await axios.post(`http://localhost:5000/shop/orders/qikink-webhook`, payload, { timeout: 5000 });
-      if (localRes.data?.success) {
-        backendSuccess = true;
-        backendData = localRes.data.data;
-      }
-    } catch {}
-  }
-
-  if (backendSuccess && backendData) {
-    const normalized = normalizeCustomerOrder(backendData);
-    await updateOrder(payload.order_number, normalized);
-    return normalized;
-  }
-
-  // Fallback local update if backend is unreachable
-  const cleanId = String(payload.order_number || payload.order_id || '').replace(/^#/, '');
-  const order = await getOrderById(cleanId);
-  if (!order) throw new Error('Order not found');
-
-  const status = String(payload.status || '').toLowerCase();
-  const awb = payload.awb_number || payload.tracking_number || `BD-${Math.floor(10000000 + Math.random() * 90000000)}`;
-  const courier = payload.courier_name || 'BlueDart Express';
-  const now = new Date().toISOString();
-
-  let fulfillStatus = order.fulfillment?.status || 'Processing';
-  let qikinkStatus = payload.status || 'Dispatched';
-
-  if (status.includes('deliver')) {
-    fulfillStatus = 'Fulfilled';
-    qikinkStatus = 'Delivered';
-  } else if (status.includes('dispatch') || status.includes('shipped') || status.includes('transit')) {
-    fulfillStatus = 'Processing';
-    qikinkStatus = 'Dispatched';
-  }
-
-  const updates = {
-    fulfillment: {
-      ...order.fulfillment,
-      status: fulfillStatus,
-      qikink: {
-        ...(order.fulfillment?.qikink || {}),
-        status: qikinkStatus,
-        lastWebhookAt: now,
-      },
-      tracking: {
-        carrier: courier,
-        trackingNumber: awb,
-        trackingUrl: payload.tracking_url || `https://${courier.toLowerCase().replace(/\s+/g, '')}.com/track/${awb}`,
-        estimatedDelivery: payload.estimated_delivery || formatOrderDate(new Date(), 3),
-      },
-    },
-    timeline: {
-      ...order.timeline,
-      shipped: status.includes('dispatch') || status.includes('shipped') ? (order.timeline?.shipped || now) : order.timeline?.shipped,
-      delivered: status.includes('deliver') ? now : order.timeline?.delivered,
-    },
-  };
-
-  return await updateOrder(cleanId, updates);
+export const triggerQikinkWebhookSimulation = async () => {
+  throw new Error('Webhook simulation is unavailable for live orders.');
 };
 
 // Manual override: Mark as Fulfilled with carrier & tracking
@@ -1242,75 +961,18 @@ export const markOrderAsFulfilled = async (orderId, { carrier, trackingNumber, e
 };
 
 // Cancel Order
-export const cancelOrder = async (orderId, reason = 'Cancelled by Administrator') => {
-  const clean = String(orderId || '').replace(/^#/, '').trim();
-  const order = await getOrderById(orderId);
-  if (!order) throw new Error('Order not found');
-
-  try {
-    await axios.post(`${BACKEND_URL}/shop/orders/${clean}/cancel`, { reason }, { timeout: 3500 });
-  } catch (e) {
-    console.warn('Backend cancel endpoint fallback:', e.message);
-  }
-
-  const now = new Date().toISOString();
-  const updates = {
-    fulfillment: {
-      ...order.fulfillment,
-      status: 'Cancelled',
-    },
-    payment: {
-      ...order.payment,
-      status: 'Refunded',
-    },
-    cancellation: {
-      cancelledAt: now,
-      reason,
-      cancelledBy: 'Admin',
-    },
-  };
-
-  return await updateOrder(orderId, updates);
+export const cancelOrder = async (id, reason = 'Cancelled by Administrator') => {
+  const { data } = await axios.post(`${orderPath(id)}/cancel`, { reason }, orderRequest());
+  if (!data?.success || !data.data) throw new Error('Cancellation was not confirmed.');
+  return normalizeCustomerOrder(data.data);
 };
 
-// Refund Order (partial / full)
-export const refundOrder = async (orderId, { refundType = 'Full Refund', refundAmount, reason }) => {
-  const order = await getOrderById(orderId);
-  if (!order) throw new Error('Order not found');
-
-  const now = new Date().toISOString();
-  const amt = refundAmount !== undefined ? Number(refundAmount) : order.pricing.grandTotal;
-  const isFull = amt >= order.pricing.grandTotal;
-
-  const updates = {
-    payment: {
-      ...order.payment,
-      status: isFull ? 'Refunded' : 'Partially Refunded',
-    },
-    refund: {
-      refundId: `rfnd_Rzp${Math.floor(10000000 + Math.random() * 90000000)}`,
-      amount: amt,
-      type: refundType,
-      reason: reason || 'Customer requested refund',
-      date: now,
-    },
-    fulfillment: {
-      ...order.fulfillment,
-      status: isFull ? 'Cancelled' : order.fulfillment.status,
-    },
-  };
-
-  return await updateOrder(orderId, updates);
+export const refundOrder = async () => {
+  throw new Error('Verified refunds are currently unavailable. No refund has been initiated.');
 };
 
-// Resend confirmation email
-export const resendOrderEmail = async (orderId) => {
-  const order = await getOrderById(orderId);
-  if (!order) throw new Error('Order not found');
-
-  await new Promise((res) => setTimeout(res, 500));
-  const now = new Date().toISOString();
-  return await updateOrder(orderId, { lastEmailResentAt: now });
+export const resendOrderEmail = async () => {
+  throw new Error('Order confirmation email delivery is currently unavailable.');
 };
 
 // Print Official Invoice / Packing Slip

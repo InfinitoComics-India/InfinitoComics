@@ -1,18 +1,29 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { getOrderById } from "../../services/orderService";
+import { fetchOrderByIdFromApi } from "../../services/orderService";
 
 const OrderCancelled = () => {
   const navigate = useNavigate();
   const { orderId } = useParams();
   const [order, setOrder] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const ord = getOrderById(orderId);
-    setOrder(ord);
+    let active = true;
+    setLoading(true);
+    setOrder(null);
+    fetchOrderByIdFromApi(orderId)
+      .then(result => { if (active) setOrder(result); })
+      .catch(() => { if (active) setOrder(null); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [orderId]);
 
-  const targetId = order?.id || orderId || "4721";
+  if (!order || order.fulfillment?.status !== "Cancelled") {
+    return <div className="py-24 text-center" role="status">{loading ? "Loading order…" : "Order information is unavailable."}<button className="block mx-auto mt-4 underline" onClick={() => navigate("/orders")}>My orders</button></div>;
+  }
+
+  const targetId = order.id || order.orderId;
 
   return (
     <div className="bg-white min-h-[85vh] text-black font-sans pb-20">
@@ -33,7 +44,7 @@ const OrderCancelled = () => {
             Order Cancelled!
           </h1>
           <p className="text-sm md:text-base text-gray-800 font-medium tracking-wide max-w-lg leading-relaxed">
-            You Order has been cancelled and Refund has been initiated and the process will take 7-14 business days.
+            Your order has been cancelled. Contact support for any payment or refund questions.
           </p>
 
           {/* Action Buttons: View Orders / Go to Home (Matching SS6) */}

@@ -17,6 +17,7 @@ import {
   MapPin
 } from "lucide-react";
 import { fetchCustomerOrders, printOrderInvoice } from "../../services/orderService";
+import { FRONTEND_BASE_URL } from "../../utils/constants";
 
 const getStatusColor = (status) => {
   const s = String(status || "").toLowerCase();
@@ -39,33 +40,25 @@ const MyOrders = () => {
 
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [emailInput, setEmailInput] = useState(authUser?.email || "");
-  const [searchedEmail, setSearchedEmail] = useState(authUser?.email || "");
-
-  const loadOrders = async (emailToSearch) => {
+  const [loadError, setLoadError] = useState('');
+  const loadOrders = async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      const email = emailToSearch || authUser?.email || "";
-      const userId = authUser?._id || authUser?.id || "";
-      const list = await fetchCustomerOrders(email, userId);
-      setOrders(list || []);
-    } catch (err) {
-      console.error("Failed to load customer orders:", err);
+      if (!authUser?.email) {
+        setOrders([]);
+        return;
+      }
+      setOrders(await fetchCustomerOrders());
+    } catch (error) {
       setOrders([]);
+      setLoadError(error.response?.data?.message || error.message || 'Unable to load order history.');
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadOrders(searchedEmail);
-  }, [searchedEmail]);
-
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    if (!emailInput.trim()) return;
-    setSearchedEmail(emailInput.trim().toLowerCase());
-  };
+  useEffect(() => { loadOrders(); }, [authUser?.email]);
 
   return (
     <div className="bg-white min-h-screen text-gray-900 font-sans pb-24 pt-6">
@@ -94,7 +87,7 @@ const MyOrders = () => {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => loadOrders(searchedEmail)}
+              onClick={loadOrders}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded transition cursor-pointer"
               title="Refresh Orders"
             >
@@ -110,32 +103,8 @@ const MyOrders = () => {
           </div>
         </div>
 
-        {/* Order Lookup Search (for guest checkout or checking by email) */}
-        <div className="my-6 p-4 bg-gray-50 border border-gray-200 rounded-lg">
-          <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row gap-3 items-center">
-            <div className="relative flex-1 w-full">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-              <input
-                type="email"
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="Enter order email address (e.g. yourname@example.com)..."
-                className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-[#DD1215] bg-white"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full sm:w-auto px-5 py-2 bg-black hover:bg-gray-800 text-white text-xs font-bold uppercase tracking-wider rounded transition cursor-pointer"
-            >
-              Find Orders
-            </button>
-          </form>
-          {searchedEmail && (
-            <p className="text-[11px] text-gray-500 mt-2">
-              Showing orders associated with: <strong className="text-gray-800">{searchedEmail}</strong>
-            </p>
-          )}
-        </div>
+        {!authUser?.email && <p className="my-8 text-center"><a className="underline font-bold" href={`${FRONTEND_BASE_URL}/login`}>Sign in</a> to view your orders.</p>}
+        {loadError && <p role="alert" className="my-6 text-center text-red-700">{loadError}</p>}
 
         {/* Loading Spinner */}
         {loading ? (
@@ -143,7 +112,7 @@ const MyOrders = () => {
             <div className="w-10 h-10 border-4 border-[#DD1215] border-t-transparent rounded-full animate-spin mb-3" />
             <p className="text-xs font-bold uppercase tracking-wider text-gray-600">Loading Order History...</p>
           </div>
-        ) : orders.length === 0 ? (
+        ) : !authUser?.email || loadError ? null : orders.length === 0 ? (
           /* Empty State */
           <div className="my-10 py-16 px-4 border border-dashed border-gray-300 rounded-lg text-center bg-gray-50 flex flex-col items-center justify-center">
             <div className="w-16 h-16 rounded-full bg-red-50 text-[#DD1215] flex items-center justify-center mb-3">
@@ -151,9 +120,7 @@ const MyOrders = () => {
             </div>
             <h3 className="text-lg font-bold text-gray-900 mb-1">No Orders Found</h3>
             <p className="text-xs text-gray-500 max-w-md mb-6">
-              {searchedEmail 
-                ? `We couldn't find any orders placed under "${searchedEmail}". Check your email or explore our catalog.`
-                : "You haven't placed any orders yet. Start exploring our exclusive streetwear and graphic tees!"}
+              You haven’t placed any orders yet.
             </p>
             <button
               onClick={() => navigate("/shop")}
@@ -175,7 +142,7 @@ const MyOrders = () => {
                 minute: "2-digit",
               }) : "Recent Order";
 
-              const totalAmount = order.pricing?.total || order.total || order.amount || 0;
+              const totalAmount = order.pricing?.grandTotal ?? order.total ?? 0;
               const items = Array.isArray(order.items) ? order.items : [];
               const fulfillment = order.fulfillment || {};
               const qikink = fulfillment.qikink || {};

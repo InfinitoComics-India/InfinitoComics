@@ -8,9 +8,7 @@ import {
   removeFromCart,
   clearCart,
   setCart,
-  updateSize,
   updateQuantity,
-  updateColor,
 } from "../../redux/cartSlice";
 import {
   fetchProducts,
@@ -123,6 +121,7 @@ const Cart = () => {
       removeFromCart({
         productId: item.productId,
         size: item.size,
+        color: item.color || item.variant?.color || item.product?.color || "",
       })
     );
     toast.info(`Removed ${item.product?.name || item.product?.title || "item"} from cart`);
@@ -145,6 +144,7 @@ const Cart = () => {
       removeFromCart({
         productId: item.productId,
         size: item.size,
+        color: item.color || item.variant?.color || item.product?.color || "",
       })
     );
     toast.success(`Moved ${item.product?.name || item.product?.title || "item"} to Wishlist!`);
@@ -187,6 +187,8 @@ const Cart = () => {
       const shareData = cartItems.map((item) => ({
         productId: item.productId,
         size: item.size,
+        variant: item.variant,
+        color: item.color || item.variant?.color || item.product?.color || "",
         quantity: item.quantity,
         product: item.product,
       }));
@@ -214,13 +216,15 @@ const Cart = () => {
 
   // Add suggested product to cart
   const handleAddSuggestedToCart = (prod) => {
-    const cleanPrice = Number(prod.price || prod.salePrice || prod.basePrice || 1299);
-    const cleanMrp = Number(prod.mrp || prod.basePrice || Math.round(cleanPrice * 1.6));
+    if (prod.trackInventory && prod.availableStock <= 0) { toast.error("This product is out of stock."); return; }
+    if (prod.variants?.length) { navigate(`/product/${prod.slug || prod.id}`); return; }
+    const cleanPrice = Number(prod.price ?? 0);
+    const cleanMrp = Number(prod.mrp ?? cleanPrice);
 
     dispatch(
       addToCart({
         productId: prod._id || prod.id || prod.slug,
-        size: "M",
+        size: "Standard",
         quantity: 1,
         product: {
           id: prod._id || prod.id || prod.slug,
@@ -230,7 +234,9 @@ const Cart = () => {
           mrp: cleanMrp,
           image: prod.image,
           description: prod.description || prod.shortDescription || "",
-          rating: prod.rating || 4.5,
+          rating: prod.rating || 0,
+          availableStock: prod.availableStock,
+          trackInventory: prod.trackInventory,
         },
       })
     );
@@ -251,8 +257,8 @@ const Cart = () => {
   const isEmpty = cartItems.length === 0;
 
   const FREE_SHIPPING_THRESHOLD = 999;
-  const shippingAmountNeeded = Math.max(0, FREE_SHIPPING_THRESHOLD - grandTotal);
-  const shippingProgressPct = Math.min(100, Math.round((grandTotal / FREE_SHIPPING_THRESHOLD) * 100));
+  const shippingAmountNeeded = Math.max(0, FREE_SHIPPING_THRESHOLD - grandTotal / 1.18);
+  const shippingProgressPct = Math.min(100, Math.round((grandTotal / 1.18 / FREE_SHIPPING_THRESHOLD) * 100));
 
   return (
     <div className="bg-white min-h-screen text-black font-sans pb-20">
@@ -337,21 +343,15 @@ const Cart = () => {
           <div className="space-y-6 mt-6">
             {cartItems.map((item, index) => {
               const prod = item.product || {};
-              const price = Number(prod.price || 1299);
-              const mrp = Number(prod.mrp || Math.round(price * 1.6));
+              const price = Number(prod.price ?? 0);
+              const mrp = Number(prod.mrp ?? price);
               const title = prod.name || prod.title || "INFINITO";
               const description =
                 prod.description ||
                 "The Special Edition Crimson Red T-Shirt is designed to capture the energy, passion, and spirit of INFINITO. Featuring a deep crimson red color with a clean, statement-driven design, this piece is made to stand out while keeping things effortlessly wearable.";
-              const rating = prod.rating || 4.5;
-              const selectedSize = item.size || "M";
-              const colorOptions = (Array.isArray(prod.colors) && prod.colors.length > 0)
-                ? prod.colors
-                : ["Black", "Crimson Red", "White", "Navy"];
-              const selectedColor = item.color || item.variant?.color || prod.color || colorOptions[0] || "Black";
-              const sizeOptions = (Array.isArray(prod.sizes) && prod.sizes.length > 0)
-                ? prod.sizes
-                : ["XS", "S", "M", "L", "XL", "XXL"];
+              const rating = prod.rating || 0;
+              const selectedSize = item.size;
+              const selectedColor = item.color || item.variant?.color || prod.color || "";
 
               return (
                 <div
@@ -376,9 +376,7 @@ const Cart = () => {
                         <h2 className="text-2xl md:text-3xl font-extrabold text-black uppercase tracking-tight font-dmsans">
                           {title}
                         </h2>
-                        <span className="bg-[#DD1215] text-white text-xs font-bold px-2.5 py-1 flex items-center gap-1 shadow-sm">
-                          ★ {rating}
-                        </span>
+                        {rating > 0 && <span className="bg-[#DD1215] text-white text-xs font-bold px-2.5 py-1 flex items-center gap-1 shadow-sm">★ {rating}</span>}
                       </div>
 
                       {/* Description */}
@@ -391,81 +389,11 @@ const Cart = () => {
                         <span className="text-2xl md:text-3xl font-black text-black">
                           ₹{price}
                         </span>
-                        <span className="text-sm md:text-base text-gray-500 line-through font-normal">
-                          MRP ₹{mrp}
-                        </span>
+                        {mrp > price && <span className="text-sm md:text-base text-gray-500 line-through font-normal">MRP ₹{mrp}</span>}
                       </div>
 
-                      {/* Size Selector */}
-                      <div className="mt-4 flex flex-wrap items-center gap-2 text-sm font-semibold">
-                        <span className="text-gray-900">Select Size :</span>
-                        <div className="inline-flex flex-wrap gap-1.5 ml-1">
-                          {sizeOptions.map((sz) => (
-                            <button
-                              key={sz}
-                              type="button"
-                              onClick={() => {
-                                dispatch(
-                                  updateSize({
-                                    productId: item.productId,
-                                    oldSize: item.size,
-                                    newSize: sz,
-                                  })
-                                );
-                              }}
-                              className={`px-2.5 py-1 text-xs font-bold border transition cursor-pointer ${selectedSize === sz
-                                  ? "bg-black text-white border-black"
-                                  : "bg-white text-gray-700 border-gray-300 hover:border-black"
-                                }`}
-                            >
-                              {sz}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Color Selector */}
-                      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm font-semibold">
-                        <span className="text-gray-900">Select Color :</span>
-                        <div className="inline-flex flex-wrap gap-1.5 ml-1">
-                          {colorOptions.map((clr) => {
-                            const isSelected = String(selectedColor).toLowerCase() === clr.toLowerCase();
-                            return (
-                              <button
-                                key={clr}
-                                type="button"
-                                onClick={() => {
-                                  dispatch(
-                                    updateColor({
-                                      productId: item.productId,
-                                      size: item.size,
-                                      newColor: clr,
-                                    })
-                                  );
-                                }}
-                                className={`px-2.5 py-1 text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${isSelected
-                                    ? "bg-black text-white border-black"
-                                    : "bg-white text-gray-700 border-gray-300 hover:border-black"
-                                  }`}
-                              >
-                                <span
-                                  className={`w-2.5 h-2.5 rounded-full border border-gray-300 ${clr.toLowerCase().includes("black")
-                                      ? "bg-black"
-                                      : clr.toLowerCase().includes("red")
-                                        ? "bg-[#DD1215]"
-                                        : clr.toLowerCase().includes("white")
-                                          ? "bg-white"
-                                          : clr.toLowerCase().includes("navy")
-                                            ? "bg-blue-900"
-                                            : "bg-gray-400"
-                                    }`}
-                                />
-                                {clr}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                      {(selectedSize && selectedSize !== "Standard" || selectedColor) && <div className="mt-4 text-sm">{[selectedSize !== "Standard" ? selectedSize : "", selectedColor].filter(Boolean).join(" · ")}</div>}
+                      <button className="text-sm underline mt-2" onClick={() => navigate(`/product/${item.productId}`)}>View product & options</button>
 
                       {/* Quantity Selector */}
                       <div className="mt-4 flex items-center gap-3 text-sm font-semibold">
@@ -479,6 +407,7 @@ const Cart = () => {
                                 updateQuantity({
                                   productId: item.productId,
                                   size: item.size,
+                                  color: item.color || item.variant?.color || item.product?.color || "",
                                   quantity: newQty,
                                 })
                               );
@@ -500,11 +429,13 @@ const Cart = () => {
                                 updateQuantity({
                                   productId: item.productId,
                                   size: item.size,
+                                  color: item.color || item.variant?.color || item.product?.color || "",
                                   quantity: newQty,
                                 })
                               );
                             }}
                             className="w-8 h-8 flex items-center justify-center bg-gray-50 hover:bg-gray-100 transition font-bold text-gray-700 cursor-pointer"
+                            disabled={item.product?.trackInventory && item.quantity >= item.product.availableStock}
                             title="Increase quantity"
                           >
                             <Plus size={13} />

@@ -58,6 +58,12 @@ const productSchema = new mongoose.Schema({
     default: ''
   },
   images: [{
+    publicId: String,
+    format: String,
+    width: Number,
+    height: Number,
+    resourceType: String,
+    displayOrder: Number,
     url: {
       type: String,
       required: true
@@ -138,6 +144,7 @@ const productSchema = new mongoose.Schema({
     headline: { type: String, default: '' },
     comment: { type: String, default: '' },
     verified: { type: Boolean, default: true },
+    purchaseVerified: { type: Boolean, default: false },
     likes: { type: Number, default: 0 },
     createdAt: { type: Date, default: Date.now }
   }],

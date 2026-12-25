@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Check, ChevronLeft } from "lucide-react";
 import { toast } from "react-toastify";
 import {
-  getOrderById,
+  fetchOrderByIdFromApi,
   cancelOrder,
 } from "../../services/orderService";
 
@@ -19,20 +19,27 @@ const OrderCancel = () => {
   const navigate = useNavigate();
   const { orderId } = useParams();
   const [order, setOrder] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   // Single select cancellation reason
   const [selectedReason, setSelectedReason] = useState("No Longer Needed");
   const [otherText, setOtherText] = useState("");
 
   useEffect(() => {
-    const ord = getOrderById(orderId);
-    setOrder(ord);
+    let active = true;
+    setLoading(true);
+    setOrder(null);
+    fetchOrderByIdFromApi(orderId)
+      .then(result => { if (active) setOrder(result); })
+      .catch(() => { if (active) setOrder(null); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [orderId]);
 
   if (!order) {
     return (
       <div className="bg-white min-h-[70vh] flex items-center justify-center">
-        <p className="text-gray-500 font-bold">Loading order details...</p>
+        <p className="text-gray-500 font-bold">{loading ? "Loading order details…" : "Order information is unavailable."}</p>
       </div>
     );
   }
@@ -42,22 +49,21 @@ const OrderCancel = () => {
   const refundAmount = Number(Math.max(0, orderAmount - cancellationFee).toFixed(2));
 
   const handleKeepOrder = () => {
-    navigate(`/order-details/${order.id || "4721"}`);
+    navigate(`/order-details/${order.id || order.orderId}`);
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = async () => {
     if (selectedReason === "Other" && !otherText.trim()) {
       toast.warning("Please specify your reason for cancellation");
       return;
     }
 
-    cancelOrder(order.id || "4721", {
-      reason: selectedReason,
-      otherText: selectedReason === "Other" ? otherText : "",
-    });
-
-    toast.info("Order cancellation initiated");
-    navigate(`/order-cancelled/${order.id || "4721"}`);
+    try {
+      await cancelOrder(order.id || order.orderId, { reason: selectedReason, otherText });
+      navigate(`/order-cancelled/${order.id || order.orderId}`);
+    } catch (error) {
+      toast.error(error.message);
+    }
   };
 
   return (

@@ -259,33 +259,11 @@ export const toggleDiscountCodeStatus = async (id) => {
 // ── BANNERS & PROMOTIONS API ───────────────────────────────────
 
 const saveToBackend = async (data, customPath = '/shop/marketing/banners') => {
-  const url = BACKEND_URL || 'https://infinitocomics-68cr.onrender.com';
-  const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  const targets = isLocal
-    ? ['http://localhost:5000', url, 'https://infinitocomics-68cr.onrender.com'].filter(Boolean)
-    : [url, 'https://infinitocomics-68cr.onrender.com', 'http://localhost:5000'].filter(Boolean);
-  const uniqueTargets = [...new Set(targets)];
-
-  for (const base of uniqueTargets) {
-    try {
-      const cleanBase = base.replace(/\/$/, '');
-      const timeoutMs = base.includes('localhost') ? 2500 : 7000;
-      const res = await axios.put(`${cleanBase}${customPath}`, data, { timeout: timeoutMs });
-      if (res.status === 200 || res.data?.success) {
-        return true;
-      }
-    } catch (e) {
-      try {
-        const cleanBase = base.replace(/\/$/, '');
-        const timeoutMs = base.includes('localhost') ? 2500 : 7000;
-        const res = await axios.post(`${cleanBase}${customPath}`, data, { timeout: timeoutMs });
-        if (res.status === 200 || res.data?.success) {
-          return true;
-        }
-      } catch (innerErr) {}
-    }
-  }
-  return false;
+  const token = localStorage.getItem('authToken');
+  if (!token) throw new Error('Please sign in before saving marketing content.');
+  const response = await axios.put(`${BACKEND_URL}${customPath}`, data, { timeout: 10000, headers: { Authorization: `Bearer ${token}` } });
+  if (!response.data?.success) throw new Error('Marketing changes were not confirmed by the server.');
+  return true;
 };
 
 const broadcastBanners = (data) => {
@@ -303,99 +281,15 @@ const broadcastBanners = (data) => {
 };
 
 export const getMarketingBanners = async () => {
-  // First attempt to load from backend API for multi-device/multi-origin sync
-  try {
-    const url = BACKEND_URL || 'https://infinitocomics-68cr.onrender.com';
-    let res;
-    try {
-      res = await axios.get(`${url}/shop/marketing/banners`, { timeout: 3000 });
-    } catch {
-      res = await axios.get(`http://localhost:5000/shop/marketing/banners`, { timeout: 2000 });
-    }
-    if (res?.data?.success && res.data.data) {
-      const dbData = res.data.data;
-      const merged = {
-        ...DEFAULT_BANNERS_CONFIG,
-        ...dbData,
-        heroSlider: Array.isArray(dbData.heroSlider) && dbData.heroSlider.length > 0
-          ? dbData.heroSlider.map((s, idx) => ({
-              ...s,
-              id: s.id || `slide-${idx + 1}`,
-              imageUrl: s.imageUrl || s.image || '',
-              image: s.imageUrl || s.image || '',
-              displayMode: s.displayMode || 'custom_overlay',
-              alignment: s.alignment || 'left',
-              isActive: s.isActive !== false,
-            }))
-          : DEFAULT_BANNERS_CONFIG.heroSlider,
-        promoBanners: Array.isArray(dbData.promoBanners) && dbData.promoBanners.length > 0
-          ? dbData.promoBanners.map((b, idx) => ({
-              ...b,
-              id: b.id || `promo-${idx + 1}`,
-              bgImageUrl: b.bgImageUrl || b.imageUrl || b.image || '',
-              imageUrl: b.bgImageUrl || b.imageUrl || b.image || '',
-              alignment: b.alignment || 'left',
-              displayMode: b.displayMode || 'custom_overlay',
-              isActive: b.isActive !== false,
-            }))
-          : DEFAULT_BANNERS_CONFIG.promoBanners,
-        promoBars: Array.isArray(dbData.promoBars) && dbData.promoBars.length > 0
-          ? dbData.promoBars
-          : DEFAULT_BANNERS_CONFIG.promoBars,
-      };
-      try {
-        localStorage.setItem(BANNERS_KEY, JSON.stringify(merged));
-      } catch {}
-      return merged;
-    }
-  } catch (err) {
-    // Backend offline or unreachable, fallback to localStorage
-  }
-
-  try {
-    const raw = localStorage.getItem(BANNERS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      // Migrate or merge missing multi-item collections
-      const merged = {
-        ...DEFAULT_BANNERS_CONFIG,
-        ...parsed,
-        heroSlider: Array.isArray(parsed.heroSlider) && parsed.heroSlider.length > 0
-          ? parsed.heroSlider.map((s, idx) => ({
-              ...s,
-              id: s.id || `slide-${idx + 1}`,
-              imageUrl: s.imageUrl || s.image || '',
-              image: s.imageUrl || s.image || '',
-              displayMode: s.displayMode || 'custom_overlay',
-              alignment: s.alignment || 'left',
-              isActive: s.isActive !== false,
-            }))
-          : DEFAULT_BANNERS_CONFIG.heroSlider,
-        promoBanners: Array.isArray(parsed.promoBanners) && parsed.promoBanners.length > 0
-          ? parsed.promoBanners.map((b, idx) => ({
-              ...b,
-              id: b.id || `promo-${idx + 1}`,
-              bgImageUrl: b.bgImageUrl || b.imageUrl || b.image || '',
-              imageUrl: b.bgImageUrl || b.imageUrl || b.image || '',
-              alignment: b.alignment || 'left',
-              displayMode: b.displayMode || 'custom_overlay',
-              isActive: b.isActive !== false,
-            }))
-          : DEFAULT_BANNERS_CONFIG.promoBanners,
-        promoBars: Array.isArray(parsed.promoBars) && parsed.promoBars.length > 0
-          ? parsed.promoBars
-          : DEFAULT_BANNERS_CONFIG.promoBars,
-      };
-      return merged;
-    }
-    localStorage.setItem(BANNERS_KEY, JSON.stringify(DEFAULT_BANNERS_CONFIG));
-    broadcastBanners(DEFAULT_BANNERS_CONFIG);
-    saveToBackend(DEFAULT_BANNERS_CONFIG);
-    return DEFAULT_BANNERS_CONFIG;
-  } catch (e) {
-    console.error('Failed to get banners config:', e);
-    return DEFAULT_BANNERS_CONFIG;
-  }
+  const response = await axios.get(`${BACKEND_URL}/shop/marketing/banners`, { timeout: 10000 });
+  if (!response.data?.success) throw new Error('Unable to load marketing content.');
+  const data = response.data.data || {};
+  return {
+    ...data,
+    heroSlider: Array.isArray(data.heroSlider) ? data.heroSlider : [],
+    promoBanners: Array.isArray(data.promoBanners) ? data.promoBanners : [],
+    promoBars: Array.isArray(data.promoBars) ? data.promoBars : [],
+  };
 };
 
 export const updateHeroSlider = async (slides) => {
@@ -419,6 +313,7 @@ export const updateHeroSlider = async (slides) => {
     ...current,
     heroSlider: normalizedSlides,
   };
+  await saveToBackend({ heroSlider: normalizedSlides });
   try {
     localStorage.setItem(BANNERS_KEY, JSON.stringify(updated));
   } catch (err) {
@@ -441,7 +336,6 @@ export const updateHeroSlider = async (slides) => {
     }
   }
   broadcastBanners(updated);
-  await saveToBackend(updated);
   return updated;
 };
 
@@ -461,13 +355,13 @@ export const updatePromoBanners = async (banners) => {
     promoBanners: normalizedBanners,
     promoBanner: normalizedBanners[0] || current.promoBanner,
   };
+  await saveToBackend({ promoBanners: normalizedBanners });
   try {
     localStorage.setItem(BANNERS_KEY, JSON.stringify(updated));
   } catch (err) {
     console.warn("Storage write failed", err);
   }
   broadcastBanners(updated);
-  await saveToBackend(updated);
   return updated;
 };
 
@@ -478,6 +372,7 @@ export const updatePromoBars = async (bars) => {
     promoBars: bars,
     promoBar: bars[0] || current.promoBar,
   };
+  await saveToBackend({ promoBars: bars }, '/shop/marketing/promo-bars');
   try {
     localStorage.setItem(BANNERS_KEY, JSON.stringify(updated));
   } catch (err) {
@@ -485,12 +380,6 @@ export const updatePromoBars = async (bars) => {
   }
   broadcastBanners(updated);
 
-  // 1. Try dedicated lightweight promo-bars endpoint first
-  let saved = await saveToBackend({ promoBars: bars }, '/shop/marketing/promo-bars');
-  if (!saved) {
-    // 2. Fallback to general banners endpoint
-    saved = await saveToBackend(updated, '/shop/marketing/banners');
-  }
   return updated;
 };
 
@@ -555,13 +444,13 @@ export const saveAllMarketing = async ({ heroSlider, promoBanners, promoBars, ul
     updated.ultimateKit = ultimateKit;
   }
 
+  await saveToBackend(updated);
   try {
     localStorage.setItem(BANNERS_KEY, JSON.stringify(updated));
   } catch (err) {
     console.warn("Storage write failed", err);
   }
   broadcastBanners(updated);
-  await saveToBackend(updated);
   return updated;
 };
 
@@ -629,6 +518,7 @@ export const updateUltimateKit = async (kitData) => {
     title,
     cardTitle: title,
   };
+  await saveToBackend({ ultimateKit: payload }, '/shop/marketing/ultimate-kit');
   try {
     const current = await getMarketingBanners();
     const updated = { ...current, ultimateKit: payload };
@@ -637,12 +527,6 @@ export const updateUltimateKit = async (kitData) => {
     broadcastBanners(updated);
   } catch {}
 
-  // 1. Try dedicated endpoint first
-  let saved = await saveToBackend({ ultimateKit: payload }, '/shop/marketing/ultimate-kit');
-  if (!saved) {
-    // 2. Fallback to general banners endpoint
-    await saveToBackend({ ultimateKit: payload }, '/shop/marketing/banners');
-  }
   return payload;
 };
 

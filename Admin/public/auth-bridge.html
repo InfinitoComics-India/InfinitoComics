@@ -3,35 +3,21 @@
 <head><title>Infinito Bridge</title></head>
 <body>
 <script>
-  // Read current auth state and orders from localStorage
-  const user = localStorage.getItem('user');
-  const token = localStorage.getItem('authtoken') || localStorage.getItem('token');
-  const orders = localStorage.getItem('infinito_orders');
-
-  // Send to whoever embedded this iframe (Admin or Shop)
-  window.parent.postMessage({
-    type: 'auth-bridge',
-    user: user,
-    token: token,
-    orders: orders
-  }, '*');
-
-  // Also support direct orders request / sync
-  window.addEventListener('message', (event) => {
-    if (event.data?.type === 'sync-orders') {
-      if (event.data.orders) {
-        try {
-          localStorage.setItem('infinito_orders', event.data.orders);
-        } catch {}
-      }
-    } else if (event.data?.type === 'request-orders') {
-      const currentOrders = localStorage.getItem('infinito_orders');
+  const allowedOrigins = new Set([
+    'https://infinitohq.com', 'https://shop.infinitohq.com', 'https://research.infinitohq.com',
+    'https://foundation.infinitohq.com', 'http://localhost:3001', 'http://localhost:3003',
+    'http://localhost:3004', 'http://localhost:3005'
+  ]);
+  if (window.parent !== window && document.referrer) {
+    const parentOrigin = new URL(document.referrer).origin;
+    if (allowedOrigins.has(parentOrigin)) {
       window.parent.postMessage({
-        type: 'orders-response',
-        orders: currentOrders
-      }, '*');
+        type: 'auth-bridge',
+        user: localStorage.getItem('user'),
+        token: localStorage.getItem('authtoken') || localStorage.getItem('token')
+      }, parentOrigin);
     }
-  });
+  }
 </script>
 </body>
 </html>

@@ -2,172 +2,27 @@ import React, { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, X, Sparkles } from 'lucide-react';
 import { BASE_URL } from '../utils/constants';
 
-const DEFAULT_PROMO_BARS = [
-  {
-    id: "bar-1",
-    text: "⚡ SPECIAL LAUNCH OFFER: GET 35% OFF ON SELECTED MERCH WITH CODE CRIMSON35 | FREE SHIPPING ON ORDERS ABOVE ₹999",
-    link: "https://shop.infinitohq.com/",
-    bgColor: "#DD1215",
-    textColor: "#ffffff",
-    isActive: true,
-  },
-  {
-    id: "bar-2",
-    text: "🔥 NEW DROP ALERT: THE CRIMSON BLOODLINE IS NOW LIVE — ONLY 500 PIECES WORLDWIDE",
-    link: "https://shop.infinitohq.com/",
-    bgColor: "#0f172a",
-    textColor: "#ffffff",
-    isActive: true,
-  },
-];
-
 const TopPromoBar = () => {
-  const [bars, setBars] = useState(DEFAULT_PROMO_BARS);
+  const [bars, setBars] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isDismissed, setIsDismissed] = useState(false);
 
-  const loadBarsFromStorage = () => {
-    try {
-      const stored = localStorage.getItem('infinito_shop_banners');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed.promoBars) && parsed.promoBars.length > 0) {
-          const activeOnes = parsed.promoBars.filter((b) => b && b.isActive !== false);
-          if (activeOnes.length > 0) {
-            setBars(activeOnes);
-            return true;
-          }
-        } else if (parsed.promoBar && parsed.promoBar.isActive !== false && parsed.promoBar.text) {
-          setBars([
-            {
-              id: 'bar-legacy',
-              text: parsed.promoBar.text,
-              link: parsed.promoBar.link || 'https://shop.infinitohq.com/',
-              bgColor: parsed.promoBar.bgColor || '#DD1215',
-              textColor: parsed.promoBar.textColor || '#ffffff',
-              isActive: true,
-            },
-          ]);
-          return true;
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to parse infinito_shop_banners for TopPromoBar', e);
-    }
-    return false;
-  };
-
-  const fetchBarsFromBackend = async () => {
-    try {
-      const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-      const endpoints = isLocal
-        ? ['http://localhost:5000', BASE_URL, 'https://infinitocomics-68cr.onrender.com'].filter(Boolean)
-        : [BASE_URL, 'https://infinitocomics-68cr.onrender.com', 'http://localhost:5000'].filter(Boolean);
-      const uniqueBases = [...new Set(endpoints)];
-
-      for (const base of uniqueBases) {
-        try {
-          const clean = base.replace(/\/$/, '');
-          // Try dedicated promo-bars first
-          let res = await fetch(`${clean}/shop/marketing/promo-bars?_t=${Date.now()}`, {
-            headers: { 'Cache-Control': 'no-cache' },
-            cache: 'no-store',
-          }).then((r) => (r.ok ? r.json() : null));
-
-          if (!res?.success || !res?.data) {
-            res = await fetch(`${clean}/shop/marketing/banners?_t=${Date.now()}`, {
-              headers: { 'Cache-Control': 'no-cache' },
-              cache: 'no-store',
-            }).then((r) => (r.ok ? r.json() : null));
-          }
-
-          if (res?.success && res.data) {
-            const rawBars = Array.isArray(res.data)
-              ? res.data
-              : res.data.promoBars || (res.data.promoBar ? [res.data.promoBar] : null);
-
-            if (Array.isArray(rawBars) && rawBars.length > 0) {
-              const activeOnes = rawBars.filter((b) => b && b.isActive !== false);
-              if (activeOnes.length > 0) {
-                setBars(activeOnes);
-                try {
-                  const stored = localStorage.getItem('infinito_shop_banners');
-                  const parsed = stored ? JSON.parse(stored) : {};
-                  parsed.promoBars = activeOnes;
-                  localStorage.setItem('infinito_shop_banners', JSON.stringify(parsed));
-                } catch {}
-                return;
-              }
-            }
-          }
-        } catch (inner) {
-          // try next endpoint
-        }
-      }
-    } catch (err) {
-      console.warn('Failed to fetch banners from backend', err);
-    }
-  };
-
   useEffect(() => {
-    // 1. Load immediately from localStorage for instant render
-    const loaded = loadBarsFromStorage();
-    if (!loaded) {
-      setBars(DEFAULT_PROMO_BARS);
-    }
-
-    // 2. Fetch fresh data from backend immediately
-    fetchBarsFromBackend();
-
-    // 3. Re-fetch whenever user switches back to this tab/window
-    const handleFocus = () => {
-      loadBarsFromStorage();
-      fetchBarsFromBackend();
-    };
-    window.addEventListener('focus', handleFocus);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        loadBarsFromStorage();
-        fetchBarsFromBackend();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    // 4. Background polling every 3.5 seconds for instant real-time synchronization
-    const pollInterval = setInterval(() => {
-      fetchBarsFromBackend();
-    }, 3500);
-
-    // 5. Listen for storage changes across tabs & BroadcastChannel for instant updates from Admin
-    const handleStorage = (e) => {
-      if (e.key === 'infinito_shop_banners') {
-        loadBarsFromStorage();
-        fetchBarsFromBackend();
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-
-    let channel;
-    if (typeof BroadcastChannel !== 'undefined') {
+    let active = true;
+    const refresh = async () => {
       try {
-        channel = new BroadcastChannel('infinito_banners_channel');
-        channel.onmessage = (msg) => {
-          if (msg.data?.type === 'banners_updated' || msg.data?.type === 'BANNERS_UPDATED' || msg.data?.type === 'PROMO_BARS_UPDATED') {
-            loadBarsFromStorage();
-            fetchBarsFromBackend();
-          }
-        };
-      } catch (err) {}
-    }
-
-    return () => {
-      window.removeEventListener('focus', handleFocus);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('storage', handleStorage);
-      clearInterval(pollInterval);
-      if (channel) channel.close();
+        const response = await fetch(`${BASE_URL}/shop/marketing/promo-bars`, { cache: 'no-store' });
+        if (!response.ok) throw new Error('Unable to load announcements');
+        const { data } = await response.json();
+        if (active) setBars((Array.isArray(data) ? data : []).filter(bar => bar?.isActive !== false && bar?.text));
+      } catch {
+        if (active) setBars([]);
+      }
     };
+    refresh();
+    window.addEventListener('focus', refresh);
+    const timer = setInterval(refresh, 30000);
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, []);
 
   // Auto rotate if multiple active bars

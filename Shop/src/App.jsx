@@ -44,7 +44,8 @@ function App() {
     document.body.appendChild(iframe);
 
     const handleMessage = (event) => {
-      if (event.data?.type === 'auth-bridge') {
+      if (event.origin !== new URL(MAIN_URL).origin) return;
+      if (event.data?.type === 'auth-bridge' && event.source === iframe.contentWindow) {
         if (event.data.user) {
           try {
             const userData = JSON.parse(event.data.user);

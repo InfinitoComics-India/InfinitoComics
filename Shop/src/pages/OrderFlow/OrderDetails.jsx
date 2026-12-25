@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Download, XCircle, ChevronLeft } from "lucide-react";
 import { toast } from "react-toastify";
 import {
-  getOrderById,
+  fetchOrderByIdFromApi,
   downloadInvoicePdf,
 } from "../../services/orderService";
 
@@ -11,16 +11,23 @@ const OrderDetails = () => {
   const navigate = useNavigate();
   const { orderId } = useParams();
   const [order, setOrder] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const ord = getOrderById(orderId);
-    setOrder(ord);
+    let active = true;
+    setLoading(true);
+    setOrder(null);
+    fetchOrderByIdFromApi(orderId)
+      .then(result => { if (active) setOrder(result); })
+      .catch(() => { if (active) setOrder(null); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [orderId]);
 
   if (!order) {
     return (
       <div className="bg-white min-h-[70vh] flex items-center justify-center">
-        <p className="text-gray-500 font-bold">Loading order details...</p>
+        <p className="text-gray-500 font-bold">{loading ? "Loading order details…" : "Order information is unavailable."}</p>
       </div>
     );
   }
@@ -114,7 +121,7 @@ const OrderDetails = () => {
 
             {!isCancelled && (
               <button
-                onClick={() => navigate(`/order-cancel/${order.id || "4721"}`)}
+                onClick={() => navigate(`/order-cancel/${order.id || order.orderId}`)}
                 className="flex items-center gap-1.5 px-4 py-1.5 border border-[#DD1215] text-[#DD1215] hover:bg-red-50 transition text-xs font-bold tracking-wide cursor-pointer"
               >
                 <span>Cancel Order</span>

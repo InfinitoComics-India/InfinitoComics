@@ -29,15 +29,18 @@ class ProductRepository extends CrudRepository {
       }
 
       if (filters.search) {
+        const search = String(filters.search).slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         query.$or = [
-          { name: { $regex: filters.search, $options: 'i' } },
-          { slug: { $regex: filters.search, $options: 'i' } },
-          { description: { $regex: filters.search, $options: 'i' } }
+          { name: { $regex: search, $options: 'i' } },
+          { slug: { $regex: search, $options: 'i' } },
+          { sku: { $regex: search, $options: 'i' } },
+          { description: { $regex: search, $options: 'i' } }
         ];
       }
 
-      return await this.model
-        .find(query)
+      const products = this.model.find(query);
+      if (filters.isPublic) products.select('-costPrice -createdBy -updatedBy');
+      return await products
         .populate('category', 'name slug')
         .sort({ createdAt: -1 });
     } catch (error) {
@@ -59,6 +62,7 @@ class ProductRepository extends CrudRepository {
     try {
       return await this.model
         .findOne({ slug, status: 'active' })
+        .select('-costPrice -createdBy -updatedBy')
         .populate('category', 'name slug image description');
     } catch (error) {
       throw error;
@@ -99,8 +103,9 @@ class ProductRepository extends CrudRepository {
       return await this.model
         .find({
           $or: orQuery,
-          status: { $ne: 'inactive' }
+          status: 'active'
         })
+        .select('-costPrice -createdBy -updatedBy')
         .populate('category', 'name slug')
         .sort({ featured: -1, createdAt: -1 });
     } catch (error) {
@@ -112,6 +117,7 @@ class ProductRepository extends CrudRepository {
     try {
       return await this.model
         .find({ featured: true, status: 'active' })
+        .select('-costPrice -createdBy -updatedBy')
         .populate('category', 'name slug')
         .limit(limit)
         .sort({ createdAt: -1 });

@@ -1,6 +1,7 @@
 import ProductService from "../services/product-service.js";
 import Product from "../models/Product.js";
 import ShopCategory from "../models/ShopCategory.js";
+import ShopOrder from "../models/ShopOrder.js";
 const productService = new ProductService();
 
 // Create a new product
@@ -36,9 +37,10 @@ const getAllProducts = async (req, res) => {
 
     const filters = {
       category: req.query.category,
-      status: req.query.status,
+      status: isAdminRoute ? req.query.status : 'active',
       featured: req.query.featured,
       search: req.query.search,
+      isPublic: !isAdminRoute,
       includeAll: isAdminRoute && !req.query.status,
     };
 
@@ -391,17 +393,17 @@ const pushQikinkProductToStore = async (req, res) => {
 const addProductReview = async (req, res) => {
   try {
     const { slug } = req.params;
-    const { rating, userName, headline, comment } = req.body;
+    const { rating, headline, comment } = req.body;
 
     const parsedRating = Number(rating);
-    if (!parsedRating || parsedRating < 1 || parsedRating > 5) {
+    if (!Number.isInteger(parsedRating) || parsedRating < 1 || parsedRating > 5) {
       return res.status(400).json({
         success: false,
         message: 'Rating must be an integer between 1 and 5.',
       });
     }
 
-    const product = await Product.findOne({ slug });
+    const product = await Product.findOne({ slug, status: 'active' });
     if (!product) {
       return res.status(404).json({
         success: false,
@@ -413,12 +415,20 @@ const addProductReview = async (req, res) => {
       product.reviews = [];
     }
 
+    const purchased = await ShopOrder.exists({
+      'customer.userId': req.user._id,
+      'items.productId': String(product._id),
+      'fulfillment.status': 'Fulfilled',
+    });
+    if (!purchased) return res.status(403).json({ success: false, message: 'Reviews require a completed purchase.' });
+
     const review = {
-      userName: String(userName || 'Verified Buyer').trim().slice(0, 60),
+      userName: String(req.user.name || 'Customer').trim().slice(0, 60),
       rating: parsedRating,
       headline: String(headline || '').trim().slice(0, 120),
       comment: String(comment || '').trim().slice(0, 1000),
       verified: true,
+      purchaseVerified: true,
       likes: 0,
       createdAt: new Date(),
     };
@@ -454,7 +464,7 @@ const addProductReview = async (req, res) => {
 const getProductReviews = async (req, res) => {
   try {
     const { slug } = req.params;
-    const product = await Product.findOne({ slug }).select('reviews averageRating totalRatingsCount');
+    const product = await Product.findOne({ slug, status: 'active' }).select('reviews averageRating totalRatingsCount');
     if (!product) {
       return res.status(404).json({
         success: false,

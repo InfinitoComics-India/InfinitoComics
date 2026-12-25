@@ -390,7 +390,7 @@ export const fetchAllEmployeesWithShopStatus = async () => {
  */
 export const checkCloudinaryStatus = async () => {
   try {
-    const res = await axios.get(`${BACKEND_URL}/shop/products/cloudinary-status`);
+    const res = await axios.get(`${BACKEND_URL}/shop/products/cloudinary-status`, { headers: { Authorization: `Bearer ${localStorage.getItem('authToken')}` } });
     return res?.data || { success: false, configured: false };
   } catch (err) {
     return {

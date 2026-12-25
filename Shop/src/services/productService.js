@@ -68,7 +68,7 @@ export const fetchCategories = async () => {
     }));
   } catch (err) {
     console.error("Failed to fetch categories:", err);
-    return [];
+    throw err;
   }
 };
 
@@ -110,7 +110,7 @@ const mapBackendProduct = (p) => {
   }
 
   // Real sizes only from the admin-created variants
-  const parsedSizes = Array.from(new Set(parsedVariants.map((v) => v.size).filter(Boolean)));
+  const parsedSizes = Array.from(new Set(parsedVariants.filter(v => !/colou?r|shade/i.test(v.name)).map(v => v.size).filter(Boolean)));
 
   // Real colors from variants if present
   const detectedColors = [];
@@ -146,10 +146,10 @@ const mapBackendProduct = (p) => {
   const uniqueGallery = Array.from(new Set(rawImages.filter(Boolean)));
   const gallery = uniqueGallery.length > 0 ? uniqueGallery : [primaryImage];
 
-  const currentPrice = Number(p.salePrice || p.basePrice || 0);
+  const currentPrice = Number(p.salePrice ?? p.basePrice ?? 0);
   const currentMrp = p.basePrice && p.salePrice && Number(p.basePrice) > Number(p.salePrice)
     ? Number(p.basePrice)
-    : Math.round(currentPrice * 1.6);
+    : currentPrice;
 
   const catSlug = p.category?.slug || p.categorySlug || (typeof p.category === "string" ? p.category : "") || "";
   const catName = p.category?.name || p.categorySlug || "";
@@ -168,8 +168,7 @@ const mapBackendProduct = (p) => {
     title: p.name || "INFINITO",
     description:
       p.description ||
-      p.shortDescription ||
-      "Upgrade your everyday style with our premium collection, designed for a perfect blend of comfort, fashion, and versatility. Crafted from breathable cotton and tailored for an effortless modern streetwear fit.",
+      p.shortDescription || "",
     price: currentPrice,
     mrp: currentMrp,
     category: catSlug,
@@ -178,24 +177,17 @@ const mapBackendProduct = (p) => {
     image: primaryImage,
     gallery,
     sizes: parsedSizes,
-    colors: detectedColors.length > 0 ? detectedColors : ["Black", "Crimson Red", "White", "Navy"],
+    colors: detectedColors,
     variants: parsedVariants.length > 0 ? parsedVariants : (p.variants || []),
     sku: p.sku || (parsedVariants[0]?.sku || `INF-${(p._id || '').slice(-6).toUpperCase()}`),
     rating: avgRating,
     reviewsCount: totalCount,
     reviews: backendReviews,
-    specs: p.specifications || p.specs || {
-      "Sleeve Length": "Half Sleeve",
-      "Fit": "Regular Fit",
-      "Length": "Regular",
-      "Transparency": "Opaque",
-      "Material": "100% Cotton",
-      "Wash Care": "Machine Wash Cold",
-      "Country of Origin": "India",
-      "Occasion": "Casual Streetwear",
-    },
+    specs: p.specifications || p.specs || {},
     featured: p.featured,
     stock: p.stock,
+    availableStock: p.availableStock ?? p.stock,
+    trackInventory: p.trackInventory,
   };
 };
 
@@ -207,7 +199,7 @@ export const fetchProducts = async () => {
     return list.map(mapBackendProduct);
   } catch (err) {
     console.error("Failed to fetch products:", err);
-    return [];
+    throw err;
   }
 };
 
@@ -240,6 +232,7 @@ export const fetchProductBySlug = async (slug) => {
     if (data?.data) return mapBackendProduct(data.data);
   } catch (err) {
     console.error("Failed to fetch product by slug endpoint, checking list:", err);
+    if (err.response?.status !== 404) throw err;
   }
   const all = await fetchProducts();
   return (
@@ -272,6 +265,7 @@ export const fetchProductsByCategory = async (categorySlug) => {
     }
   } catch (err) {
     console.error("Failed to fetch products by category, falling back to local filter:", err);
+    if (err.response?.status !== 404) throw err;
   }
   // Fallback: search in all products
   try {
@@ -303,7 +297,7 @@ export const fetchProductsByCategory = async (categorySlug) => {
       );
     });
   } catch (err) {
-    return [];
+    throw err;
   }
 };
 
@@ -313,103 +307,23 @@ export const fetchProductsByCategory = async (categorySlug) => {
 export const getProductById = () => null;
 export const getProductsByCategory = () => [];
 
-// ─── REVIEWS SERVICE ──────────────────────────────────────────────────────
-const REVIEWS_STORAGE_PREFIX = "product_reviews_";
-
-export const fetchProductReviews = async (slug) => {
+// Reviews are persisted and verified by the backend.
+export const fetchProductReviews = async slug => {
   if (!slug) return { reviews: [], averageRating: 0, totalRatingsCount: 0 };
-  let remoteData = null;
   try {
-    const res = await axios.get(`${BACKEND_URL}/shop/products/public/slug/${slug}/reviews`);
-    if (res.data?.success && res.data?.data) {
-      remoteData = res.data.data;
-    }
-  } catch (err) {
-    // silently continue to check localStorage cache
+    const { data } = await axios.get(`${BACKEND_URL}/shop/products/public/slug/${encodeURIComponent(slug)}/reviews`);
+    if (data?.success && data.data) return data.data;
+  } catch (error) {
+    console.warn('Unable to refresh product reviews:', error.message);
   }
-
-  // Load locally saved reviews
-  let localReviews = [];
-  try {
-    const raw = localStorage.getItem(`${REVIEWS_STORAGE_PREFIX}${slug}`);
-    if (raw) localReviews = JSON.parse(raw);
-  } catch {}
-
-  // Deduplicate reviews across remote and local by ID or user+comment+rating fingerprint
-  const seenIds = new Set();
-  const seenFingerprints = new Set();
-  const uniqueReviews = [];
-
-  const addReviewIfUnique = (rev) => {
-    if (!rev) return;
-    const id = rev._id || rev.id;
-    if (id && seenIds.has(String(id))) return;
-
-    const normUser = String(rev.userName || "").trim().toLowerCase();
-    const normComment = String(rev.comment || "").trim().toLowerCase();
-    const normRating = Number(rev.rating) || 0;
-    const fingerprint = `${normUser}::${normComment}::${normRating}`;
-
-    if (seenFingerprints.has(fingerprint)) return;
-
-    if (id) seenIds.add(String(id));
-    seenFingerprints.add(fingerprint);
-    uniqueReviews.push(rev);
-  };
-
-  // Remote reviews first
-  (remoteData?.reviews || []).forEach(addReviewIfUnique);
-  // Then local reviews (only added if not already present from remote)
-  localReviews.forEach(addReviewIfUnique);
-
-  const total = uniqueReviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0);
-  const avg = uniqueReviews.length > 0 ? Number((total / uniqueReviews.length).toFixed(1)) : 0;
-
-  return {
-    reviews: uniqueReviews,
-    averageRating: avg,
-    totalRatingsCount: uniqueReviews.length,
-  };
+  return { reviews: [], averageRating: 0, totalRatingsCount: 0 };
 };
 
 export const submitProductReview = async (slug, reviewData) => {
-  if (!slug) throw new Error("Product slug is required");
-
-  // Save to localStorage immediately for instant UI reaction and offline durability
-  const newReview = {
-    userName: reviewData.userName || "Verified Buyer",
-    rating: Number(reviewData.rating) || 5,
-    headline: reviewData.headline || "",
-    comment: reviewData.comment || "",
-    verified: true,
-    likes: 0,
-    createdAt: new Date().toISOString(),
-  };
-
-  try {
-    const raw = localStorage.getItem(`${REVIEWS_STORAGE_PREFIX}${slug}`);
-    const existing = raw ? JSON.parse(raw) : [];
-    existing.unshift(newReview);
-    localStorage.setItem(`${REVIEWS_STORAGE_PREFIX}${slug}`, JSON.stringify(existing));
-  } catch {}
-
-  // Attempt backend POST
-  try {
-    const res = await axios.post(`${BACKEND_URL}/shop/products/public/slug/${slug}/reviews`, {
-      rating: newReview.rating,
-      userName: newReview.userName,
-      headline: newReview.headline,
-      comment: newReview.comment,
-    });
-    if (res.data?.success && res.data?.data) {
-      return res.data.data;
-    }
-  } catch (err) {
-    console.warn("Backend review endpoint unreachable, review saved locally:", err?.message);
-  }
-
-  return {
-    review: newReview,
-    success: true,
-  };
+  if (!slug) throw new Error('Product slug is required');
+  const token = localStorage.getItem('authtoken') || localStorage.getItem('token');
+  if (!token) throw new Error('Sign in to submit a review.');
+  const { data } = await axios.post(`${BACKEND_URL}/shop/products/public/slug/${encodeURIComponent(slug)}/reviews`, reviewData, { headers: { Authorization: `Bearer ${token}` } });
+  if (!data?.success) throw new Error('Review submission was not confirmed.');
+  return data.data;
 };
